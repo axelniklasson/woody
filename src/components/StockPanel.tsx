@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { Stock } from "../types";
+import type { Finish, Stock } from "../types";
 import { t } from "../i18n";
+import { finishColor, FINISHES } from "../lib/stock";
 import { useProject, useStore } from "../store";
 import { Icon, NumberField, TextField } from "./ui";
 
@@ -92,6 +93,22 @@ function StockRow({ stock }: { stock: Stock }) {
               </span>
             </label>
           )}
+          <label className="field">
+            <span className="field-label">{t("Finish")}</span>
+            <span className="field-input">
+              <select
+                value={stock.finish ?? "untreated"}
+                onChange={(e) => {
+                  const finish = e.target.value as Finish;
+                  updateStock(stock.id, { finish, color: finishColor(stock, finish) });
+                }}
+              >
+                {FINISHES.map((f) => (
+                  <option key={f.id} value={f.id}>{t(f.label)}</option>
+                ))}
+              </select>
+            </span>
+          </label>
           <div className="stock-foot">
             <label className="color-pick">
               <input type="color" value={stock.color} onChange={(e) => updateStock(stock.id, { color: e.target.value })} />

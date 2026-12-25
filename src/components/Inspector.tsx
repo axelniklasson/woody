@@ -2,7 +2,8 @@ import type { EndCut, Part, Vec3 } from "../types";
 import { t } from "../i18n";
 import { cutsCollide, MAX_CUT_ANGLE, partBounds, rotateAboutWorldAxis, round } from "../lib/geometry";
 import { stockLabel } from "../lib/stock";
-import { useProject, useSelectedPart, useStore } from "../store";
+import { useShallow } from "zustand/react/shallow";
+import { selectedIds, useProject, useSelectedPart, useStore } from "../store";
 import { Icon, NumberField, TextField } from "./ui";
 
 const AXES = ["X", "Y", "Z"] as const;
@@ -14,6 +15,33 @@ export function Inspector() {
   const setPartStock = useStore((s) => s.setPartStock);
   const duplicatePart = useStore((s) => s.duplicatePart);
   const removePart = useStore((s) => s.removePart);
+  const removeParts = useStore((s) => s.removeParts);
+  const selectMany = useStore((s) => s.selectMany);
+  const notify = useStore((s) => s.notify);
+  const several = useStore(useShallow(selectedIds));
+
+  if (several.length > 1) {
+    return (
+      <div className="panel-section">
+        <p className="empty">{t("{n} parts selected. Select one on its own to edit it.", { n: several.length })}</p>
+        <div className="inspector-actions">
+          <button className="btn" onClick={() => selectMany([])}>
+            {t("Deselect")}
+          </button>
+          <button
+            className="btn danger"
+            onClick={() => {
+              removeParts(several);
+              notify(t("Deleted {n} parts", { n: several.length }));
+            }}
+          >
+            <Icon name="trash" />
+            {t("Delete")}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!part) {
     return (

@@ -103,14 +103,15 @@ const STEPS: Step[] = [
       getLang() === "sv" ? (
         <>
           Dra nu den markerade delen. Den fäster mot andra delar och hamnar i linje med dem; rosa linjer visar vad den linjerade mot. Med{" "}
-          <b>Skjut</b> på (uppe till vänster) rör den sig längs golvet; byt till <b>Lyft</b> för att flytta den upp och ner. Håll ned{" "}
-          <Keys combo="mod" /> medan du drar för att dra ut en kopia.
+          <b>Skjut</b> på (uppe till vänster) rör den sig längs golvet; byt till <b>Lyft</b>, eller håll ned <Keys combo="alt" />, för att
+          flytta den upp och ner. <b>Vrid</b> ger ringar att vrida den med. Håll ned <Keys combo="mod" /> medan du drar för att dra ut en
+          kopia.
         </>
       ) : (
         <>
           Now drag the selected part. It snaps against other parts and lines up level with them; pink lines show what it lined up with. With{" "}
-          <b>Slide</b> on (top left) it moves along the floor; switch to <b>Lift</b> to move it up and down. Hold <Keys combo="mod" /> while
-          dragging to pull out a copy.
+          <b>Slide</b> on (top left) it moves along the floor; switch to <b>Lift</b>, or hold <Keys combo="alt" />, to move it up and down.{" "}
+          <b>Rotate</b> gives you rings to turn it with. Hold <Keys combo="mod" /> while dragging to pull out a copy.
         </>
       ),
     tryIt: tk("Drag the part to continue"),

@@ -78,13 +78,17 @@ export function cleanProductUrl(store: StoreProvider, raw: string): string | nul
 
 /** A starting search phrase for a material, in the language the stores use. */
 export function defaultSearch(stock: Stock): string {
+  // Treated wood is sold as its own product, so the treatment leads the search.
+  const treated = TREATMENT[stock.finish ?? ""] ?? "";
   if (stock.kind === "sheet") {
     const name = stock.name.replace(/\s*\d+([.,]\d+)?\s*(mm)?$/i, "").trim() || "skiva";
-    return `${name} ${stock.thickness} mm`;
+    return `${treated}${name} ${stock.thickness} mm`;
   }
   const size = `${stock.thickness}x${stock.width}`;
-  return `${stock.thickness >= 34 ? "regel" : "virke"} ${size}`;
+  return `${treated}${stock.thickness >= 34 ? "regel" : "virke"} ${size}`;
 }
+
+const TREATMENT: Record<string, string> = { treated: "tryckimpregnerad ", brown: "brun tryckimpregnerad " };
 
 export function searchFor(stock: Stock): string {
   return stock.search?.trim() || defaultSearch(stock);

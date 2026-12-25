@@ -36,6 +36,9 @@ export interface Part {
   done: boolean;
 }
 
+/** How a material is treated. It sets the colour it is drawn in and what a store is searched for. */
+export type Finish = "untreated" | "treated" | "brown" | "painted";
+
 export interface Stock {
   id: string;
   kind: "lumber" | "sheet";
@@ -46,6 +49,8 @@ export interface Stock {
   /** Lumber: lengths you can buy. Sheet: a single sheet length. */
   lengths: number[];
   color: string;
+  /** Untreated when missing. */
+  finish?: Finish;
   /** What to type into a store's search box for this material. Defaults to a guess from the size. */
   search?: string;
 }

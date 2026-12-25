@@ -1,8 +1,20 @@
+import { flushSync } from "react-dom";
 import type { Project } from "../types";
 import { t } from "../i18n";
 import { exportable, shareUrl } from "./share";
 
 /** Actions that reach outside the app state: the clipboard, downloads, the printer. */
+
+/**
+ * Make a change that rewrites a lot of text at once (switching language) with a short
+ * cross-fade, so labels of a new width ease in instead of jumping. Where the browser
+ * cannot do that, or the user asked for less motion, the change is simply made.
+ */
+export function crossFade(change: () => void): void {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (still || !("startViewTransition" in document)) return change();
+  document.startViewTransition(() => flushSync(change));
+}
 
 export async function copyText(text: string | Promise<string>): Promise<boolean> {
   try {

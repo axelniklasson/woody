@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { GizmoHelper, GizmoViewport, Grid, Line, OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, CanvasTexture, LinearFilter, Plane, SRGBColorSpace, Vector3, type PerspectiveCamera, type Ray } from "three";
+import { BufferAttribute, BufferGeometry, CanvasTexture, LinearFilter, Plane, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray } from "three";
 import type { Part, Vec3 } from "../types";
-import { buildEdgeData, buildMeshData, partMatrix, projectBounds, round, worldAxes } from "../lib/geometry";
+import { buildEdgeData, buildMeshData, partMatrix, projectBounds, rotateAboutOwnAxis, round, worldAxes } from "../lib/geometry";
 import { findOverlaps } from "../lib/collide";
 import { t } from "../i18n";
 import { isMac } from "../lib/keys";
 import { snapPosition, snapStretch } from "../lib/snap";
-import { useProject, useStore } from "../store";
+import { selectedIds, useProject, useStore } from "../store";
 import { fmt, Icon, useMediaQuery } from "./ui";
 
 const RAD = Math.PI / 180;
@@ -34,6 +34,7 @@ export function Viewport() {
   const moveMode = useStore((s) => s.moveMode);
   const setMoveMode = useStore((s) => s.setMoveMode);
   const select = useStore((s) => s.select);
+  const picked = useStore((s) => s.picked);
   const fitTick = useStore((s) => s.fitTick);
   const requestFit = useStore((s) => s.requestFit);
   const showDims = useStore((s) => s.showDims);
@@ -75,6 +76,7 @@ export function Viewport() {
             part={part}
             color={project.stock.find((s) => s.id === part.stockId)?.color ?? "#d2a56c"}
             selected={part.id === selectedId}
+            picked={picked.includes(part.id)}
             overlapping={overlaps.has(part.id)}
             showDims={showDims}
             sheet={sheets.has(part.stockId)}
@@ -85,7 +87,8 @@ export function Viewport() {
           <Line key={i} points={[g.from, g.to]} color={GUIDE} lineWidth={1.5} depthTest={false} renderOrder={9} raycast={() => null} />
         ))}
         {showDims && <OverallDimensions parts={project.parts} palette={palette} />}
-        <OrbitControls makeDefault enableDamping={false} maxPolarAngle={Math.PI * 0.95} zoomToCursor />
+        <OrbitControls makeDefault enableDamping={false} maxPolarAngle={Math.PI * 0.95} />
+        <SmoothZoom />
         <CameraRig fitKey={`${project.id}:${fitTick}`} />
         <GizmoHelper alignment={narrow ? "top-right" : "bottom-right"} margin={narrow ? [40, 44] : [56, 56]}>
           <GizmoViewport scale={narrow ? 26 : 40} axisColors={["#d1503f", "#4d9a4a", "#3f74d1"]} labelColor="#ffffff" />
@@ -98,9 +101,17 @@ export function Viewport() {
             <Icon name="floor" />
             <span>{t("Slide")}</span>
           </button>
-          <button className={moveMode === "height" ? "on" : ""} onClick={() => setMoveMode("height")} title={t("Drag the selected part up and down")}>
+          <button className={moveMode === "height" ? "on" : ""} onClick={() => setMoveMode("height")} title={t("Drag the selected part up and down. Holding {key} while dragging does the same", { key: isMac ? "⌥" : "Alt" })}>
             <Icon name="height" />
             <span>{t("Lift")}</span>
+          </button>
+          <button
+            className={moveMode === "rotate" ? "on" : ""}
+            onClick={() => setMoveMode("rotate")}
+            title={t("Drag a ring to rotate the selected part. Hold Shift for 15° steps")}
+          >
+            <Icon name="rotate" />
+            <span>{t("Rotate")}</span>
           </button>
         </div>
         <button className="tool-btn" onClick={requestFit} title={t("Fit the whole project in view")}>
@@ -123,7 +134,7 @@ export function Viewport() {
           <span>{t("Add a board or start from a template.")}</span>
         </div>
       )}
-      {project.parts.length > 0 && !selectedId && <div className="viewport-hint">{t("Tap a part to select it, then drag to move")}</div>}
+      {project.parts.length > 0 && !selectedId && picked.length === 0 && <div className="viewport-hint">{t("Tap a part to select it, then drag to move")}</div>}
     </div>
   );
 }
@@ -135,6 +146,8 @@ interface PartMeshProps {
   part: Part;
   color: string;
   selected: boolean;
+  /** One of several parts selected together: outlined like the selected part, without its handles. */
+  picked: boolean;
   overlapping: boolean;
   showDims: boolean;
   /** Sheet parts can be stretched in width as well as length. */
@@ -142,10 +155,12 @@ interface PartMeshProps {
   palette: Palette;
 }
 
-function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette }: PartMeshProps) {
+function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet, palette }: PartMeshProps) {
+  const lit = selected || picked;
+  const rotating = useStore((st) => st.moveMode === "rotate");
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as { enabled: boolean } | null;
-  const drag = useRef<{ plane: Plane; start: Vector3; origin: Vec3; lift: boolean; moved: boolean; copy: boolean } | null>(null);
+  const drag = useRef<{ plane: Plane; start: Vector3; origins: Map<string, Vec3>; lift: boolean; moved: boolean; copy: boolean } | null>(null);
   const { length, width, thickness, startCut, endCut } = part;
 
   const [geometry, edges] = useMemo(() => {
@@ -168,27 +183,36 @@ function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette
     [geometry, edges],
   );
 
-  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
-    // Holding ⌘ (Ctrl elsewhere) drags a copy out of any part, selected or not.
-    const copy = isMac ? e.metaKey : e.ctrlKey;
-    if ((!selected && !copy) || e.button !== 0) return;
-    // A stretch handle under the pointer takes the drag, even when the part's own surface is in front of it.
-    if (e.intersections.some((hit) => hit.object.userData.stretch)) return;
-    e.stopPropagation();
-    (e.target as Element).setPointerCapture(e.pointerId);
-    const lift = useStore.getState().moveMode === "height";
+  /** The plane a drag moves in: the floor, or for lifting an upright plane facing the camera. */
+  const dragPlane = (lift: boolean, through: Vector3) => {
     const normal = UP.clone();
     if (lift) {
-      // A vertical plane facing the camera, so vertical pointer motion maps to height.
       camera.getWorldDirection(normal);
       normal.y = 0;
       if (normal.lengthSq() < 1e-6) normal.set(0, 0, 1);
       normal.normalize();
     }
+    return new Plane().setFromNormalAndCoplanarPoint(normal, through);
+  };
+
+  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
+    // Holding ⌘ (Ctrl elsewhere) drags a copy out of any part, selected or not.
+    const copy = isMac ? e.metaKey : e.ctrlKey;
+    if ((!lit && !copy) || e.button !== 0) return;
+    // A handle under the pointer takes the drag, even when the part's own surface is in front of it.
+    if (e.intersections.some((hit) => hit.object.userData.handle)) return;
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    const store = useStore.getState();
+    // Dragging one of several selected parts takes the others along.
+    const chosen = selectedIds(store);
+    const group = chosen.includes(part.id) ? chosen : [part.id];
+    const parts = store.projects[store.currentId].parts;
+    const lift = store.moveMode === "height" || e.altKey;
     drag.current = {
-      plane: new Plane().setFromNormalAndCoplanarPoint(normal, e.point),
+      plane: dragPlane(lift, e.point),
       start: e.point.clone(),
-      origin: part.position,
+      origins: new Map(group.map((id) => [id, parts.find((p) => p.id === id)!.position])),
       lift,
       moved: false,
       copy,
@@ -203,30 +227,47 @@ function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette
     const hit = e.ray.intersectPlane(d.plane, new Vector3());
     if (!hit) return;
     const reach = camera.position.distanceTo(hit);
-    const delta = hit.clone().sub(d.start);
     const store = useStore.getState();
+    // Alt (Option) lifts for as long as it is held. Pressing or letting go of it mid-drag
+    // carries on from where the parts are now, in the other direction.
+    const lift = store.moveMode === "height" || e.altKey;
+    if (lift !== d.lift) {
+      const now = store.projects[store.currentId].parts;
+      d.origins = new Map([...d.origins.keys()].map((id) => [id, now.find((p) => p.id === id)!.position]));
+      d.plane = dragPlane(lift, hit);
+      d.start = hit.clone();
+      d.lift = lift;
+    }
+    const delta = hit.clone().sub(d.start);
     if (!d.moved) {
       if (delta.length() < reach * 0.004) return;
       d.moved = true;
       store.checkpoint();
       if (d.copy) {
-        store.leaveCopy(part.id);
-        store.select(part.id);
-        store.notify(t("Copied {name}", { name: part.name }));
+        const ids = [...d.origins.keys()];
+        for (const id of ids) store.leaveCopy(id);
+        if (ids.length === 1) {
+          store.select(part.id);
+          store.notify(t("Copied {name}", { name: part.name }));
+        } else {
+          store.selectMany(ids);
+          store.notify(t("Copied {n} parts", { n: ids.length }));
+        }
       }
     }
     const project = store.projects[store.currentId];
-    const proposed: Vec3 = d.lift
-      ? [d.origin[0], d.origin[1] + delta.y, d.origin[2]]
-      : [d.origin[0] + delta.x, d.origin[1], d.origin[2] + delta.z];
+    const origin = d.origins.get(part.id)!;
+    const proposed: Vec3 = d.lift ? [origin[0], origin[1] + delta.y, origin[2]] : [origin[0] + delta.x, origin[1], origin[2] + delta.z];
     const snapped = snapPosition(
       { ...part, position: proposed },
-      project.parts.filter((p) => p.id !== part.id),
+      project.parts.filter((p) => !d.origins.has(p.id)),
       d.lift ? [1] : [0, 2],
       reach * 0.012,
-      e.altKey ? 0 : project.grid,
+      e.shiftKey ? 0 : project.grid,
     );
-    store.updatePart(part.id, { position: snapped.position.map((v) => round(v)) as Vec3 }, { history: false });
+    // Every dragged part moves by what the one under the pointer moved, snapping included.
+    const moves = [...d.origins].map(([id, from]) => [id, { position: from.map((v, i) => round(v + snapped.position[i] - origin[i])) as Vec3 }]);
+    store.updateParts(Object.fromEntries(moves), { history: false });
     store.setGuides(snapped.guides);
   };
 
@@ -239,7 +280,7 @@ function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette
     useStore.getState().setGuides([]);
   };
 
-  const edgeColor = overlapping ? palette.danger : selected ? palette.accent : palette.edge;
+  const edgeColor = overlapping ? palette.danger : lit ? palette.accent : palette.edge;
 
   return (
     <group position={part.position} rotation={[part.rotation[0] * RAD, part.rotation[1] * RAD, part.rotation[2] * RAD]}>
@@ -248,7 +289,11 @@ function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette
         onClick={(e) => {
           if (e.delta > 5) return;
           e.stopPropagation();
-          useStore.getState().select(part.id);
+          const store = useStore.getState();
+          // Shift-click (or ⌘/Ctrl-click) adds a part to the selection, or takes it out again.
+          if (!e.shiftKey && !(isMac ? e.metaKey : e.ctrlKey)) return store.select(part.id);
+          const ids = selectedIds(store);
+          store.selectMany(ids.includes(part.id) ? ids.filter((id) => id !== part.id) : [...ids, part.id]);
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -259,17 +304,18 @@ function PartMesh({ part, color, selected, overlapping, showDims, sheet, palette
           color={color}
           roughness={0.85}
           metalness={0}
-          emissive={overlapping ? palette.danger : selected ? palette.accent : "#000000"}
-          emissiveIntensity={overlapping ? 0.35 : selected ? 0.28 : 0}
+          emissive={overlapping ? palette.danger : lit ? palette.accent : "#000000"}
+          emissiveIntensity={overlapping ? 0.35 : lit ? 0.28 : 0}
           polygonOffset
           polygonOffsetFactor={1}
           polygonOffsetUnits={1}
         />
       </mesh>
       <lineSegments geometry={edges} raycast={() => null}>
-        <lineBasicMaterial color={edgeColor} transparent opacity={selected || overlapping ? 1 : 0.55} />
+        <lineBasicMaterial color={edgeColor} transparent opacity={lit || overlapping ? 1 : 0.55} />
       </lineSegments>
-      {selected && (
+      {selected && rotating && ([0, 1, 2] as const).map((axis) => <RotateRing key={axis} part={part} axis={axis} palette={palette} />)}
+      {selected && !rotating && (
         <>
           <StretchHandle part={part} axis={0} sign={-1} palette={palette} />
           <StretchHandle part={part} axis={0} sign={1} palette={palette} />
@@ -366,7 +412,7 @@ function StretchHandle({ part, axis, sign, palette }: { part: Part; axis: 0 | 2;
       reach * 0.012,
     );
     let size = d.size + pulled.distance;
-    if (!pulled.snapped && project.grid > 0 && !e.altKey) size = Math.round(size / project.grid) * project.grid;
+    if (!pulled.snapped && project.grid > 0 && !e.shiftKey) size = Math.round(size / project.grid) * project.grid;
     size = round(Math.max(MIN_SIZE, size));
     // The far side stays where it is, so the middle moves half as far as the dragged side.
     const shift = (size - d.size) / 2;
@@ -389,7 +435,7 @@ function StretchHandle({ part, axis, sign, palette }: { part: Part; axis: 0 | 2;
       position={local}
       scale={[scale, scale, 1]}
       renderOrder={11}
-      userData={{ stretch: true }}
+      userData={{ handle: true }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -401,6 +447,209 @@ function StretchHandle({ part, axis, sign, palette }: { part: Part; axis: 0 | 2;
       <spriteMaterial map={texture} sizeAttenuation={false} depthTest={false} depthWrite={false} transparent toneMapped={false} />
     </sprite>
   );
+}
+
+/** Radius of the rotate rings on screen, whatever the zoom. */
+const RING_PX = 58;
+/** The rings wear the colours of the axis marker in the corner: red along the length, green through the thickness, blue across the width. */
+const AXIS_COLORS = ["#d1503f", "#4d9a4a", "#3f74d1"];
+const RING_POINTS: Vec3[] = Array.from({ length: 73 }, (_, i) => [Math.cos((i / 72) * Math.PI * 2), Math.sin((i / 72) * Math.PI * 2), 0]);
+/** Turns a ring drawn around Z to sit around the part's own X, Y or Z axis. */
+const RING_TILT: Vec3[] = [
+  [0, Math.PI / 2, 0],
+  [Math.PI / 2, 0, 0],
+  [0, 0, 0],
+];
+const SHIFT_STEP = 15;
+
+/**
+ * A ring around one of the selected part's own axes. Dragging it turns the part
+ * about that axis through its centre: whole degrees, or steps of 15° with Shift.
+ */
+function RotateRing({ part, axis, palette }: { part: Part; axis: 0 | 1 | 2; palette: Palette }) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const controls = useThree((s) => s.controls) as { enabled: boolean } | null;
+  const viewHeight = useThree((s) => s.size.height);
+  const ring = useRef<Group>(null);
+  /** `total` reads how far the pointer has turned the ring since the drag began, in radians. */
+  const drag = useRef<{ total(e: ThreeEvent<PointerEvent>): number | null; rotation: Vec3; moved: boolean } | null>(null);
+  const [turned, setTurned] = useState<number | null>(null);
+  const [hot, setHot] = useState(false);
+
+  // Keep the ring the same size on screen as the camera moves.
+  useFrame(() => {
+    if (!ring.current) return;
+    const distance = camera.position.distanceTo(new Vector3(...part.position));
+    ring.current.scale.setScalar((RING_PX * 2 * distance * Math.tan((camera.fov * RAD) / 2)) / viewHeight);
+  });
+
+  const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    const centre = new Vector3(...part.position);
+    const normal = worldAxes(part)[axis].clone().normalize();
+    const facing = camera.getWorldDirection(new Vector3());
+    let total: (e: ThreeEvent<PointerEvent>) => number | null;
+    if (Math.abs(facing.dot(normal)) > 0.3) {
+      // The ring is seen as a circle: follow the pointer round it, in the ring's own plane.
+      const plane = new Plane().setFromNormalAndCoplanarPoint(normal, centre);
+      const from = e.ray.intersectPlane(plane, new Vector3());
+      if (!from) return;
+      const u = from.sub(centre).normalize();
+      const v = new Vector3().crossVectors(normal, u);
+      // Add up the small changes, so a turn can go past half a circle and round again.
+      let last = 0;
+      let sum = 0;
+      total = (ev) => {
+        const hit = ev.ray.intersectPlane(plane, new Vector3());
+        if (!hit) return null;
+        hit.sub(centre);
+        let change = Math.atan2(hit.dot(v), hit.dot(u)) - last;
+        if (change > Math.PI) change -= Math.PI * 2;
+        if (change < -Math.PI) change += Math.PI * 2;
+        last += change;
+        sum += change;
+        return sum;
+      };
+    } else {
+      // The ring is seen edge-on, as a line: pulling along it rolls the part, like a thumb on a wheel.
+      const grab = e.point.clone();
+      const arm = grab.clone().sub(centre);
+      const tangent = new Vector3().crossVectors(normal, arm).normalize();
+      const plane = new Plane().setFromNormalAndCoplanarPoint(facing, grab);
+      total = (ev) => {
+        const hit = ev.ray.intersectPlane(plane, new Vector3());
+        return hit ? hit.sub(grab).dot(tangent) / arm.length() : null;
+      };
+    }
+    drag.current = { total, rotation: part.rotation, moved: false };
+    if (controls) controls.enabled = false;
+  };
+
+  const onPointerMove = (e: ThreeEvent<PointerEvent>) => {
+    const d = drag.current;
+    if (!d) return;
+    e.stopPropagation();
+    const radians = d.total(e);
+    if (radians === null) return;
+    const step = e.shiftKey ? SHIFT_STEP : 1;
+    const degrees = Math.round(radians / RAD / step) * step;
+    const store = useStore.getState();
+    if (!d.moved) {
+      if (degrees === 0) return;
+      d.moved = true;
+      store.checkpoint();
+    }
+    store.updatePart(part.id, { rotation: rotateAboutOwnAxis(d.rotation, axis, degrees) }, { history: false });
+    setTurned(degrees);
+  };
+
+  const onPointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!drag.current) return;
+    e.stopPropagation();
+    (e.target as Element).releasePointerCapture(e.pointerId);
+    drag.current = null;
+    setTurned(null);
+    if (controls) controls.enabled = true;
+  };
+
+  const active = hot || turned !== null;
+  return (
+    <>
+      {turned !== null && <DimLabel position={[0, 0, 0]} text={`${turned}°`} palette={palette} strong />}
+      <group ref={ring}>
+      <group rotation={RING_TILT[axis]}>
+        <Line points={RING_POINTS} color={AXIS_COLORS[axis]} lineWidth={active ? 3.5 : 2} depthTest={false} renderOrder={10} transparent opacity={active ? 1 : 0.8} raycast={() => null} />
+        {/* A fat, unseen ring to catch the pointer. */}
+        <mesh
+          userData={{ handle: true }}
+          renderOrder={10}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onClick={(e) => e.stopPropagation()}
+          onPointerOver={() => {
+            setHot(true);
+            document.body.style.cursor = "grab";
+          }}
+          onPointerOut={() => {
+            setHot(false);
+            document.body.style.cursor = "";
+          }}
+        >
+          <torusGeometry args={[1, 0.09, 6, 48]} />
+          <meshBasicMaterial transparent opacity={0} depthTest={false} depthWrite={false} />
+        </mesh>
+      </group>
+      </group>
+    </>
+  );
+}
+
+/** How much a wheel or pinch zooms: the share of the distance per unit the gesture reports. */
+const WHEEL_RATE = 0.0012;
+const PINCH_RATE = 0.01;
+/** How quickly the camera catches up with the zoom asked for; higher is snappier. */
+const ZOOM_EASE = 14;
+const MIN_ZOOM_DISTANCE = 120;
+const MAX_ZOOM_DISTANCE = 120000;
+
+/**
+ * Wheel and trackpad-pinch zoom. The camera controls zoom a fixed step per event,
+ * and a trackpad sends dozens of events a second, so this zooms by how far the
+ * gesture actually moved, eased over a few frames, towards the point under the cursor.
+ */
+function SmoothZoom() {
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as unknown as { target: Vector3; update(): void } | null;
+  const invalidate = useThree((s) => s.invalidate);
+  const zoom = useRef({ pending: 0, anchor: new Vector3() });
+
+  useEffect(() => {
+    // Listening on the wrapper, before the event gets to the canvas, keeps it from the camera controls.
+    const el = gl.domElement.parentElement;
+    if (!el || !controls) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      const amount = pixels * (e.ctrlKey ? PINCH_RATE : WHEEL_RATE);
+      zoom.current.pending += Math.max(-0.35, Math.min(0.35, amount));
+      // Zoom about the point under the cursor, at the depth the camera orbits.
+      const box = gl.domElement.getBoundingClientRect();
+      const pointer = new Vector2(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
+      const ray = new Raycaster();
+      ray.setFromCamera(pointer, camera);
+      const facing = camera.getWorldDirection(new Vector3());
+      const depth = new Plane().setFromNormalAndCoplanarPoint(facing, controls.target);
+      if (!ray.ray.intersectPlane(depth, zoom.current.anchor)) zoom.current.anchor.copy(controls.target);
+      invalidate();
+    };
+    el.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => el.removeEventListener("wheel", onWheel, { capture: true });
+  }, [gl, camera, controls, invalidate]);
+
+  useFrame((_, dt) => {
+    const z = zoom.current;
+    if (!controls || Math.abs(z.pending) < 1e-4) return;
+    const step = z.pending * (1 - Math.exp(-Math.min(dt, 0.05) * ZOOM_EASE));
+    z.pending -= step;
+    const factor = Math.exp(step);
+    const distance = camera.position.distanceTo(controls.target) * factor;
+    if (distance < MIN_ZOOM_DISTANCE || distance > MAX_ZOOM_DISTANCE) {
+      z.pending = 0;
+      return;
+    }
+    camera.position.sub(z.anchor).multiplyScalar(factor).add(z.anchor);
+    controls.target.sub(z.anchor).multiplyScalar(factor).add(z.anchor);
+    controls.update();
+    invalidate();
+  });
+
+  return null;
 }
 
 const LABEL_SCALE = 3;

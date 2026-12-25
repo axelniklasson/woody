@@ -5,12 +5,12 @@ import { findOverlaps } from "./collide";
 import { buildCutList } from "./cutlist";
 import { findJoints } from "./joints";
 import { buildPlan, planProgress, planText } from "./plan";
-import { cutDepth, cutsCollide, localVertices, partBounds, projectBounds, rotateAboutWorldAxis } from "./geometry";
+import { cutDepth, cutsCollide, localVertices, partBounds, projectBounds, rotateAboutOwnAxis, rotateAboutWorldAxis, worldVertices } from "./geometry";
 import { packLinear, packSheets } from "./pack";
 import { decodeProject, encodeProject } from "./share";
 import { lineTotal, money, packsFor, shoppingLines, shoppingText, storeTotal } from "./shopping";
 import { snapPosition } from "./snap";
-import { defaultStock, emptyProject, makePart, sanitizeProject } from "./stock";
+import { defaultStock, emptyProject, finishColor, makePart, sanitizeProject, stockLabel } from "./stock";
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
 import { buildBox, buildTable } from "./templates";
 
@@ -416,5 +416,52 @@ describe("assembly plan", () => {
     expect(back.planDone).toEqual({ [`part:${joint.a}`]: true, "prep:hardware": true });
     expect(back.planNotes.map((n) => [n.text, n.done])).toEqual([["Oil", false]]);
     expect(back.products).toEqual({ "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } } });
+  });
+});
+
+describe("finishes", () => {
+  const board = defaultStock().find((s) => s.id === "l-45x95")!;
+
+  it("searches the stores for treated wood by its treatment", () => {
+    expect(defaultSearch(board)).toBe("regel 45x95");
+    expect(defaultSearch({ ...board, finish: "treated" })).toBe("tryckimpregnerad regel 45x95");
+    expect(defaultSearch({ ...board, finish: "painted" })).toBe("regel 45x95");
+  });
+
+  it("colours a material by its finish and back again", () => {
+    const green = finishColor(board, "treated");
+    expect(green).not.toBe(board.color);
+    expect(finishColor({ ...board, color: green, finish: "treated" }, "untreated")).toBe(board.color);
+    expect(finishColor({ ...board, color: "#123456" }, "painted")).toBe("#123456");
+  });
+
+  it("names the finish beside the size, and keeps it through a save", () => {
+    expect(stockLabel(board)).toBe("45 × 95");
+    expect(stockLabel({ ...board, finish: "treated" })).toBe("45 × 95, pressure-treated, green");
+    const project = emptyProject("Deck");
+    project.stock = project.stock.map((s) => (s.id === board.id ? { ...s, finish: "brown" as const } : s));
+    const saved = sanitizeProject(JSON.parse(JSON.stringify(project)))!;
+    expect(saved.stock.find((s) => s.id === board.id)!.finish).toBe("brown");
+    expect(sanitizeProject({ ...project, stock: [{ ...board, finish: "glitter" }] })!.stock[0].finish).toBeUndefined();
+  });
+});
+
+describe("rotating a part about its own axis", () => {
+  // A leg standing up: its length runs along world Y, so a turn about its length is a turn about world Y.
+  const standing: [number, number, number] = [0, 0, 90];
+  const leg = (rotation: [number, number, number]) => ({ ...makePart(defaultStock()[2], { name: "Leg" }), rotation });
+
+  it("turns about the axis as it lies after earlier turns", () => {
+    const own = worldVertices(leg(rotateAboutOwnAxis(standing, 0, 30)));
+    const world = worldVertices(leg(rotateAboutWorldAxis(standing, 1, 30)));
+    own.forEach((v, i) => expect(v.distanceTo(world[i])).toBeLessThan(0.5));
+    // And it is not the same as turning about world X, which would tip the leg over.
+    const tipped = worldVertices(leg(rotateAboutWorldAxis(standing, 0, 30)));
+    expect(Math.max(...own.map((v, i) => v.distanceTo(tipped[i])))).toBeGreaterThan(50);
+  });
+
+  it("comes back where it started", () => {
+    const back = rotateAboutOwnAxis(rotateAboutOwnAxis(standing, 2, 45), 2, -45);
+    back.forEach((v, i) => expect(v).toBeCloseTo(standing[i], 1));
   });
 });

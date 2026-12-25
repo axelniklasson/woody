@@ -9,12 +9,23 @@ computer, in Swedish (the default) and English.
 
 - **Design in 3D.** Add boards (dimensional lumber) and panels (sheet goods), or
   generate a table/workbench or a box/planter from a template. Tap a part to
-  select it, drag to slide it along the floor or lift it. It snaps flush
-  against other parts, level with their edges and centres (a pink line shows
-  what it lined up with), and to a grid. Drag the round handles on a selected
-  part to stretch it until it meets another part. Hold `⌘` / `Ctrl` while
-  dragging to pull out a copy. Every size, position and rotation can also be
-  typed exactly.
+  select it, drag to slide it along the floor, and hold `⌥` / `Alt` (or switch
+  to **Lift**) to move it up and down. It snaps flush against other parts,
+  level with their edges and centres (a pink line shows what it lined up
+  with), and to a grid; hold `Shift` to ignore the grid. Drag the round
+  handles on a selected part to stretch it until it meets another part. In
+  **Rotate** mode a selected part gets three rings, one for each of its own
+  axes; drag one to turn it, with `Shift` for 15° steps. Hold `⌘` / `Ctrl`
+  while dragging to pull out a copy. Every size, position and rotation can
+  also be typed exactly.
+- **Several parts at once.** `Shift`- or `⌘` / `Ctrl`-click parts in the 3D
+  view or in the parts list (or use **Select several** on a phone) to select
+  more than one. Drag any of them to move them all, `⌘` / `Ctrl`-drag to copy
+  them all, and delete them together. `⌘A` / `Ctrl+A` selects everything.
+- **Finishes.** Each material is untreated, pressure-treated (green or
+  brown) or painted. The finish colours it in the 3D view, the cutting
+  diagrams and the plan, and treated wood is searched for by that name in the
+  stores. Any material can also be given a colour of your own.
 - **Angled cuts.** Each end of a board takes a miter (across the width) and a
   bevel (through the thickness), drawn in 3D and listed in the cut list. Length
   is always long point to long point.

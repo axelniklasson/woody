@@ -134,6 +134,7 @@ const ICONS = {
   print: "M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z",
   floor: "M12 3v18M3 12h18M8 7l4-4 4 4M8 17l4 4 4-4M7 8l-4 4 4 4M17 8l4 4-4 4",
   height: "M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4",
+  rotate: "M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5",
   alert: "M12 4l9 16H3zM12 10v4M12 17v.5",
   down: "M12 4v12M7 11l5 5 5-5M5 20h14",
   flip: "M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7",

@@ -9,7 +9,8 @@ import { cleanProductUrl, DEFAULT_STORE, storeById, STORES } from "./lib/stores"
 import { buildTable } from "./lib/templates";
 
 export type View = "design" | "cutlist" | "plan" | "shopping";
-export type MoveMode = "floor" | "height";
+/** What dragging does in the 3D view: slide along the floor, lift, or (with the rings) rotate. */
+export type MoveMode = "floor" | "height" | "rotate";
 export type Tab = "parts" | "edit" | "stock";
 export type Dialog = "projects" | "templates" | "shortcuts" | "commands" | null;
 
@@ -20,6 +21,8 @@ export interface State {
   projects: Record<string, Project>;
   currentId: string;
   selectedId: string | null;
+  /** Parts selected together for a bulk action. Empty unless more than one is; then `selectedId` is null. */
+  picked: string[];
   view: View;
   /** Which side panel shows; on a phone, which bottom-sheet tab. */
   tab: Tab;
@@ -50,6 +53,8 @@ export interface State {
   toggleDims(): void;
   setAddStockId(id: string): void;
   select(id: string | null): void;
+  /** Select exactly these parts: none, one (as `select` would, but staying on the current tab) or several. */
+  selectMany(ids: string[]): void;
   notify(message: string): void;
   requestFit(): void;
   setGuides(guides: SnapGuide[]): void;
@@ -69,6 +74,8 @@ export interface State {
   addPart(stockId: string): void;
   addParts(parts: Part[]): void;
   updatePart(id: string, patch: Partial<Part>, opts?: { history?: boolean; coalesce?: string }): void;
+  /** Change several parts at once: part id → the fields to change. */
+  updateParts(patches: Record<string, Partial<Part>>, opts?: { history?: boolean; coalesce?: string }): void;
   setPartStock(id: string, stockId: string): void;
   duplicatePart(id: string): void;
   /**
@@ -77,6 +84,8 @@ export interface State {
    */
   leaveCopy(id: string): void;
   removePart(id: string): void;
+  /** Remove several parts as one undo step. */
+  removeParts(ids: string[]): void;
   toggleDone(ids: string[], done: boolean): void;
 
   updateProject(patch: Partial<Pick<Project, "name" | "kerf" | "grid">>): void;
@@ -179,7 +188,7 @@ export const useStore = create<State>()(
       return {
         projects: initialProjects,
         currentId: first.id,
-        selectedId: null,
+        selectedId: null, picked: [],
         view: "design",
         tab: "parts",
         dialog: null,
@@ -203,7 +212,8 @@ export const useStore = create<State>()(
         toggleDims: () => set({ showDims: !get().showDims }),
         setAddStockId: (addStockId) => set({ addStockId }),
         // Picking a part brings up its editor, which on a phone is its own tab.
-        select: (selectedId) => set(selectedId ? { selectedId, tab: "edit" } : { selectedId }),
+        select: (selectedId) => set(selectedId ? { selectedId, picked: [], tab: "edit" } : { selectedId, picked: [] }),
+        selectMany: (ids) => set(ids.length > 1 ? { selectedId: null, picked: ids } : { selectedId: ids[0] ?? null, picked: [] }),
         notify: (toast) => {
           set({ toast });
           clearTimeout(toastTimer);
@@ -224,14 +234,17 @@ export const useStore = create<State>()(
         resetKeys: () => set({ keymap: {} }),
         setLang: (lang) => {
           // The sample workbench has names in the language it was made in. While nobody has
-          // changed it, make it again in the new language instead of leaving it half translated.
+          // changed it, name it again in the new language instead of leaving it half translated.
           const state = get();
           const ids = Object.keys(state.projects);
           const untouched = ids.length === 1 && sameBuild(state.projects[ids[0]], starterProject());
           applyLang(lang);
           if (!untouched) return set({ lang });
-          const first = starterProject();
-          set({ lang, projects: { [first.id]: first }, currentId: first.id, selectedId: null, past: [], future: [] });
+          // Same parts with the same ids, so the 3D view and the selection stay as they are.
+          const fresh = starterProject();
+          const sample = state.projects[ids[0]];
+          const renamed = { ...sample, name: fresh.name, parts: sample.parts.map((part, i) => ({ ...part, name: fresh.parts[i].name })) };
+          set({ lang, projects: { [sample.id]: renamed } });
         },
 
         checkpoint: () => {
@@ -250,6 +263,7 @@ export const useStore = create<State>()(
             past: state.past.slice(0, -1),
             future: [current, ...state.future],
             selectedId: previous.parts.some((p) => p.id === state.selectedId) ? state.selectedId : null,
+            picked: [],
           });
         },
         redo: () => {
@@ -262,6 +276,7 @@ export const useStore = create<State>()(
             past: [...state.past, current],
             future: state.future.slice(1),
             selectedId: next.parts.some((p) => p.id === state.selectedId) ? state.selectedId : null,
+            picked: [],
           });
         },
 
@@ -286,9 +301,10 @@ export const useStore = create<State>()(
             position: [part.position[0], part.position[1], part.position[2] + shift] as Part["position"],
           }));
           mutate((p) => ({ ...p, parts: [...p.parts, ...placed] }));
-          set({ selectedId: null, fitTick: get().fitTick + 1 });
+          set({ selectedId: null, picked: [], fitTick: get().fitTick + 1 });
         },
         updatePart: (id, patch, opts) => mutate(mapParts((part) => (part.id === id ? { ...part, ...patch } : part)), opts),
+        updateParts: (patches, opts) => mutate(mapParts((part) => (patches[part.id] ? { ...part, ...patches[part.id] } : part)), opts),
         setPartStock: (id, stockId) => {
           const stock = get().projects[get().currentId].stock.find((s) => s.id === stockId);
           if (!stock) return;
@@ -335,9 +351,11 @@ export const useStore = create<State>()(
             { history: false },
           );
         },
-        removePart: (id) => {
-          mutate((p) => ({ ...p, parts: p.parts.filter((part) => part.id !== id) }));
-          if (get().selectedId === id) set({ selectedId: null });
+        removePart: (id) => get().removeParts([id]),
+        removeParts: (ids) => {
+          const gone = new Set(ids);
+          mutate((p) => ({ ...p, parts: p.parts.filter((part) => !gone.has(part.id)) }));
+          get().selectMany(selectedIds(get()).filter((id) => !gone.has(id)));
         },
         toggleDone: (ids, done) =>
           mutate(mapParts((part) => (ids.includes(part.id) ? { ...part, done } : part)), { history: false }),
@@ -424,7 +442,7 @@ export const useStore = create<State>()(
           set((s) => ({
             projects: { ...s.projects, [project.id]: project },
             currentId: project.id,
-            selectedId: null,
+            selectedId: null, picked: [],
             past: [],
             future: [],
             view: "design",
@@ -432,28 +450,28 @@ export const useStore = create<State>()(
         },
         openProject: (id) => {
           if (!get().projects[id]) return;
-          set({ currentId: id, selectedId: null, past: [], future: [] });
+          set({ currentId: id, selectedId: null, picked: [], past: [], future: [] });
         },
         deleteProject: (id) => {
           const { [id]: _removed, ...rest } = get().projects;
           const remaining = Object.values(rest).sort((a, b) => b.updatedAt - a.updatedAt);
           if (remaining.length === 0) {
             const project = emptyProject(t("Untitled project"));
-            set({ projects: { [project.id]: project }, currentId: project.id, selectedId: null, past: [], future: [] });
+            set({ projects: { [project.id]: project }, currentId: project.id, selectedId: null, picked: [], past: [], future: [] });
             return;
           }
           const stay = get().currentId !== id;
           set({
             projects: rest,
             currentId: stay ? get().currentId : remaining[0].id,
-            ...(stay ? {} : { selectedId: null, past: [], future: [] }),
+            ...(stay ? {} : { selectedId: null, picked: [], past: [], future: [] }),
           });
         },
         importProject: (project) => {
           set((s) => ({
             projects: { ...s.projects, [project.id]: project },
             currentId: project.id,
-            selectedId: null,
+            selectedId: null, picked: [],
             past: [],
             future: [],
             view: "design",
@@ -486,6 +504,23 @@ export const useStore = create<State>()(
 
 export function useProject(): Project {
   return useStore((s) => s.projects[s.currentId]);
+}
+
+/**
+ * The current language. Text is looked up while rendering, so a component that caches
+ * translated text (in `useMemo`) lists this as a dependency to refresh it on a switch.
+ */
+export function useLang(): Lang {
+  return useStore((s) => s.lang);
+}
+
+/** The ids of every selected part: the one being edited, or the several picked for a bulk action. */
+export function selectedIds(s: State): string[] {
+  if (s.picked.length > 1) {
+    const parts = s.projects[s.currentId].parts;
+    return s.picked.filter((id) => parts.some((p) => p.id === id));
+  }
+  return s.selectedId ? [s.selectedId] : [];
 }
 
 export function useSelectedPart(): Part | null {

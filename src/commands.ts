@@ -1,8 +1,8 @@
 import type { Vec3 } from "./types";
-import { tk } from "./i18n";
-import { copyShareLink, downloadProject } from "./lib/actions";
+import { t, tk } from "./i18n";
+import { copyShareLink, crossFade, downloadProject } from "./lib/actions";
 import { partBounds, rotateAboutWorldAxis, round } from "./lib/geometry";
-import type { State } from "./store";
+import { selectedIds, type State } from "./store";
 
 export type CommandGroup = "Edit" | "Part" | "View" | "Project" | "Help";
 
@@ -22,7 +22,8 @@ export interface Command {
 
 const project = (s: State) => s.projects[s.currentId];
 const selected = (s: State) => project(s).parts.find((p) => p.id === s.selectedId) ?? null;
-const hasSelection = (s: State) => selected(s) !== null;
+const hasSelection = (s: State) => selectedIds(s).length > 0;
+const hasOne = (s: State) => selected(s) !== null;
 const inDesign = (s: State) => s.view === "design";
 
 function nudge(axis: 0 | 1 | 2, direction: 1 | -1) {
@@ -53,7 +54,7 @@ function step(direction: 1 | -1) {
   };
 }
 
-const editing = (s: State) => inDesign(s) && hasSelection(s);
+const editing = (s: State) => inDesign(s) && hasOne(s);
 
 export const COMMANDS: Command[] = [
   { id: "edit.undo", title: tk("Undo"), group: "Edit", key: "mod+z", when: (s) => s.past.length > 0, run: (s) => s.undo() },
@@ -80,7 +81,26 @@ export const COMMANDS: Command[] = [
     },
   },
   { id: "part.duplicate", title: tk("Duplicate part"), group: "Part", key: "mod+d", when: editing, run: (s) => s.duplicatePart(s.selectedId!) },
-  { id: "part.delete", title: tk("Delete part"), group: "Part", key: "backspace", when: editing, run: (s) => s.removePart(s.selectedId!) },
+  {
+    id: "part.delete",
+    title: tk("Delete selected parts"),
+    group: "Part",
+    key: "backspace",
+    when: (s) => inDesign(s) && hasSelection(s),
+    run: (s) => {
+      const ids = selectedIds(s);
+      s.removeParts(ids);
+      if (ids.length > 1) s.notify(t("Deleted {n} parts", { n: ids.length }));
+    },
+  },
+  {
+    id: "part.selectAll",
+    title: tk("Select all parts"),
+    group: "Part",
+    key: "mod+a",
+    when: (s) => inDesign(s) && project(s).parts.length > 0,
+    run: (s) => s.selectMany(project(s).parts.map((p) => p.id)),
+  },
   { id: "part.deselect", title: tk("Deselect"), group: "Part", key: "escape", when: hasSelection, run: (s) => s.select(null) },
   { id: "part.next", title: tk("Select next part"), group: "Part", key: "]", when: inDesign, run: step(1) },
   { id: "part.previous", title: tk("Select previous part"), group: "Part", key: "[", when: inDesign, run: step(-1) },
@@ -114,6 +134,7 @@ export const COMMANDS: Command[] = [
   { id: "view.dims", title: tk("Show or hide dimensions"), group: "View", key: "d", when: inDesign, run: (s) => s.toggleDims() },
   { id: "view.slide", title: tk("Drag mode: slide along the floor"), group: "View", key: "s", when: inDesign, run: (s) => s.setMoveMode("floor") },
   { id: "view.lift", title: tk("Drag mode: lift up and down"), group: "View", key: "l", when: inDesign, run: (s) => s.setMoveMode("height") },
+  { id: "view.rotate", title: tk("Drag mode: rotate"), group: "View", key: "r", when: inDesign, run: (s) => s.setMoveMode("rotate") },
   {
     id: "view.stock",
     title: tk("Edit stock sizes and kerf"),
@@ -160,8 +181,8 @@ export const COMMANDS: Command[] = [
   { id: "help.shortcuts", title: tk("Keyboard shortcuts…"), group: "Help", key: "?", run: (s) => s.openDialog("shortcuts") },
   { id: "help.tour", title: tk("Show the tutorial"), group: "Help", run: (s) => s.startTour() },
   // Each is named in the language it switches to, so it can be found by someone who cannot read the current one.
-  { id: "help.english", title: tk("Switch to English"), group: "Help", when: (s) => s.lang !== "en", run: (s) => s.setLang("en") },
-  { id: "help.swedish", title: tk("Byt till svenska"), group: "Help", when: (s) => s.lang !== "sv", run: (s) => s.setLang("sv") },
+  { id: "help.english", title: tk("Switch to English"), group: "Help", when: (s) => s.lang !== "en", run: (s) => crossFade(() => s.setLang("en")) },
+  { id: "help.swedish", title: tk("Byt till svenska"), group: "Help", when: (s) => s.lang !== "sv", run: (s) => crossFade(() => s.setLang("sv")) },
 ];
 
 export const GROUP_ORDER: CommandGroup[] = ["Part", "Edit", "View", "Project", "Help"];

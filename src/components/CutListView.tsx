@@ -2,12 +2,14 @@ import { useMemo, type CSSProperties } from "react";
 import type { Project } from "../types";
 import { buildCutList, describeCut, type CutGroup, type StockSection } from "../lib/cutlist";
 import { t } from "../i18n";
-import { useProject, useStore } from "../store";
+import { finishNote } from "../lib/stock";
+import { useLang, useProject, useStore } from "../store";
 import { fmt, Icon } from "./ui";
 
 export function CutListView() {
   const project = useProject();
-  const list = useMemo(() => buildCutList(project), [project]);
+  const lang = useLang();
+  const list = useMemo(() => buildCutList(project), [project, lang]);
   const setView = useStore((s) => s.setView);
 
   if (list.totalParts === 0) {
@@ -65,7 +67,7 @@ export function CutListView() {
                 <td>
                   <span className="swatch" style={{ background: s.stock.color }} />
                   {s.stock.name}
-                  <span className="muted"> {s.stock.kind === "sheet" ? t("{thickness} mm sheet", { thickness: fmt(s.stock.thickness) }) : t("lumber")}</span>
+                  <span className="muted"> {s.stock.kind === "sheet" ? t("{thickness} mm sheet", { thickness: fmt(s.stock.thickness) }) : t("lumber")}{finishNote(s.stock)}</span>
                 </td>
                 <td className="num">
                   {s.buy.length === 0
@@ -92,12 +94,13 @@ export function CutListView() {
 function Section({ section, project, labels }: { section: StockSection; project: Project; labels: Map<string, string> }) {
   const { stock } = section;
   const sheet = stock.kind === "sheet";
+  // Setting --wood draws the cutting diagrams in the material's own colour.
   return (
-    <section className="card">
+    <section className="card" style={{ "--wood": stock.color } as CSSProperties}>
       <h2>
         <span className="swatch" style={{ background: stock.color }} />
         {stock.name}
-        <span className="muted"> {sheet ? t("{thickness} mm sheet", { thickness: fmt(stock.thickness) }) : t("{thickness} × {width} lumber", { thickness: fmt(stock.thickness), width: fmt(stock.width) })}</span>
+        <span className="muted"> {sheet ? t("{thickness} mm sheet", { thickness: fmt(stock.thickness) }) : t("{thickness} × {width} lumber", { thickness: fmt(stock.thickness), width: fmt(stock.width) })}{finishNote(stock)}</span>
       </h2>
       {section.problems.map((p) => (
         <p key={p} className="note danger">

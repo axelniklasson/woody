@@ -5,7 +5,7 @@ import { findOverlaps } from "../lib/collide";
 import { buildCutList } from "../lib/cutlist";
 import { buildPlan, FASTENER_LABEL, FASTENER_UNIT, HARDWARE_TODO, planProgress, planText, type Plan, type PlanJoint, type PlanStep } from "../lib/plan";
 import { getLang, t } from "../i18n";
-import { useProject, useStore } from "../store";
+import { useLang, useProject, useStore } from "../store";
 import { renderStepImages } from "./stepImages";
 import { fmt, Icon } from "./ui";
 
@@ -36,7 +36,8 @@ export function PlanView() {
   const setPlanDone = useStore((s) => s.setPlanDone);
   const addPlanNote = useStore((s) => s.addPlanNote);
   const notify = useStore((s) => s.notify);
-  const cutList = useMemo(() => buildCutList(project), [project]);
+  const lang = useLang();
+  const cutList = useMemo(() => buildCutList(project), [project, lang]);
   const plan = useMemo(() => buildPlan(project, cutList.labels), [project, cutList]);
   const overlaps = useMemo(() => findOverlaps(project.parts), [project.parts]);
   const images = useStepImages(project, plan);

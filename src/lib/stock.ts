@@ -1,5 +1,5 @@
-import type { FastenerId, JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "../types";
-import { t } from "../i18n";
+import type { FastenerId, Finish, JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "../types";
+import { t, tk } from "../i18n";
 import { cleanProductUrl, DEFAULT_STORE, STORES } from "./stores";
 
 export function newId(): string {
@@ -23,10 +23,39 @@ export function defaultStock(): Stock[] {
   ];
 }
 
+/**
+ * The finishes a material can have. `color` is what picking the finish paints the
+ * material. (What a finish adds to a store search is in stores.ts.)
+ */
+export const FINISHES: { id: Finish; label: string; color?: string }[] = [
+  { id: "untreated", label: tk("Untreated") },
+  { id: "treated", label: tk("Pressure-treated, green"), color: "#a7b089" },
+  { id: "brown", label: tk("Pressure-treated, brown"), color: "#94694a" },
+  { id: "painted", label: tk("Painted or stained") },
+];
+
+const PINE = "#d2a56c";
+const PALE_SHEET = "#e2c892";
+
+/** The colour a material takes when it is given a finish. */
+export function finishColor(stock: Stock, finish: Finish): string {
+  const preset = FINISHES.find((f) => f.id === finish)?.color;
+  if (preset) return preset;
+  // Painted keeps the colour it has, for the colour picker to change.
+  if (finish === "painted") return stock.color;
+  // Untreated goes back to the wood colour this size started with.
+  return defaultStock().find((s) => s.id === stock.id)?.color ?? (stock.kind === "sheet" ? PALE_SHEET : PINE);
+}
+
+/** ", pressure-treated, green" to put after a material's name; nothing for untreated wood. */
+export function finishNote(stock: Stock): string {
+  const finish = FINISHES.find((f) => f.id === stock.finish && f.id !== "untreated");
+  return finish ? `, ${t(finish.label).toLowerCase()}` : "";
+}
+
 export function stockLabel(stock: Stock): string {
-  return stock.kind === "lumber"
-    ? stock.name
-    : `${stock.name} (${stock.width} × ${stock.lengths[0] ?? 0})`;
+  const name = stock.kind === "lumber" ? stock.name : `${stock.name} (${stock.width} × ${stock.lengths[0] ?? 0})`;
+  return name + finishNote(stock);
 }
 
 export function makePart(stock: Stock, fields: Partial<Part> = {}): Part {
@@ -90,7 +119,8 @@ export function sanitizeProject(raw: unknown): Project | null {
       thickness: Math.max(1, num(s.thickness, 18)),
       width: Math.max(1, num(s.width, 95)),
       lengths: Array.isArray(s.lengths) ? s.lengths.map((l) => num(l, 0)).filter((l) => l > 0) : [2400],
-      color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color) : "#d2a56c",
+      color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color) : PINE,
+      ...(FINISHES.some((f) => f.id === s.finish && f.id !== "untreated") ? { finish: s.finish } : {}),
       ...(typeof s.search === "string" && s.search.trim() ? { search: s.search.slice(0, 80) } : {}),
     }));
   if (stock.length === 0) return null;

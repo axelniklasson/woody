@@ -26,7 +26,8 @@ export function setLang(next: Lang): void {
  * from `params`. The first argument must be a plain string literal: a test
  * scans the source for these calls and fails on any key Swedish does not have.
  *
- * The language is module state, not a hook: the app re-mounts when it changes.
+ * The language is module state, not a hook. `App` reads the language from the store, so a
+ * switch re-renders the whole tree in place; see `useLang` for text cached in `useMemo`.
  */
 export function t(text: string, params?: Record<string, string | number>): string {
   const template = lang === "sv" ? (SV[text] ?? text) : text;

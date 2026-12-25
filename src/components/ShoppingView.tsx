@@ -6,7 +6,7 @@ import { buildPlan } from "../lib/plan";
 import { lineTotal, money, packsFor, productFor, shoppingLines, shoppingText, storeTotal, type ShoppingLine } from "../lib/shopping";
 import { cleanProductUrl, defaultSearch, storeById, STORES, type StoreProvider } from "../lib/stores";
 import { t, tk } from "../i18n";
-import { useProject, useStore } from "../store";
+import { useLang, useProject, useStore } from "../store";
 import { fmt, Icon } from "./ui";
 
 const PRICE_LABEL = { m: tk("Price per m"), sheet: tk("Price per sheet"), pc: tk("Price each") } as const;
@@ -17,7 +17,8 @@ export function ShoppingView() {
   const setView = useStore((s) => s.setView);
   const addSupply = useStore((s) => s.addSupply);
   const notify = useStore((s) => s.notify);
-  const cutList = useMemo(() => buildCutList(project), [project]);
+  const lang = useLang();
+  const cutList = useMemo(() => buildCutList(project), [project, lang]);
   const plan = useMemo(() => buildPlan(project, cutList.labels), [project, cutList]);
   const lines = useMemo(() => shoppingLines(project, cutList, plan.hardware), [project, cutList, plan]);
   const store = storeById(project.storeId);

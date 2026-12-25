@@ -13,7 +13,7 @@ import { TemplateDialog } from "./components/TemplateDialog";
 import { Tour } from "./components/Tour";
 import { Icon, useMediaQuery } from "./components/ui";
 import { Viewport } from "./components/Viewport";
-import { copyShareLink } from "./lib/actions";
+import { copyShareLink, crossFade } from "./lib/actions";
 import { comboKeys, eventToCombo, isTyping } from "./lib/keys";
 import { decodeProject, payloadFromHash } from "./lib/share";
 import { LANGS, t, tk } from "./i18n";
@@ -150,7 +150,7 @@ export function App() {
           </button>
           <button
             className="lang-btn"
-            onClick={() => setLang(lang === "sv" ? "en" : "sv")}
+            onClick={() => crossFade(() => setLang(lang === "sv" ? "en" : "sv"))}
             aria-label={lang === "sv" ? "Switch to English" : "Byt till svenska"}
             title={lang === "sv" ? "Switch to English" : "Byt till svenska"}
           >

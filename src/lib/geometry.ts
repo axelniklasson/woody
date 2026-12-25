@@ -163,6 +163,17 @@ export function rotateAboutWorldAxis(rotation: Vec3, axis: 0 | 1 | 2, degrees: n
   return [e.x, e.y, e.z].map((r) => cleanAngle(r / RAD)) as Vec3;
 }
 
+/** Rotate a part by `degrees` about one of its own axes (0 = along its length), keeping its centre in place. */
+export function rotateAboutOwnAxis(rotation: Vec3, axis: 0 | 1 | 2, degrees: number): Vec3 {
+  const current = new Quaternion().setFromEuler(
+    new Euler(rotation[0] * RAD, rotation[1] * RAD, rotation[2] * RAD, "XYZ"),
+  );
+  const dir = new Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0);
+  const turn = new Quaternion().setFromAxisAngle(dir, degrees * RAD);
+  const e = new Euler().setFromQuaternion(current.multiply(turn), "XYZ");
+  return [e.x, e.y, e.z].map((r) => cleanAngle(r / RAD)) as Vec3;
+}
+
 function cleanAngle(deg: number): number {
   const r = Math.round(deg * 100) / 100;
   return Object.is(r, -0) ? 0 : r;

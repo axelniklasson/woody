@@ -2,6 +2,7 @@ import type { ProductLink, Project } from "../types";
 import { t } from "../i18n";
 import type { CutList } from "./cutlist";
 import type { HardwareNeed } from "./plan";
+import { finishNote } from "./stock";
 import { searchFor, type StoreProvider } from "./stores";
 
 export interface ShoppingLine {
@@ -29,7 +30,7 @@ export function shoppingLines(project: Project, cutList: CutList, hardware: Hard
       lines.push({
         key: `stock:${stock.id}`,
         kind: "sheet",
-        title: stock.name,
+        title: stock.name + finishNote(stock),
         detail: t("{qty} × {width} × {length} mm, {thickness} mm thick", { qty: sheets, width: stock.width, length: stock.lengths[0] ?? 0, thickness: stock.thickness }),
         amount: sheets,
         unit: "sheet",
@@ -41,7 +42,7 @@ export function shoppingLines(project: Project, cutList: CutList, hardware: Hard
       lines.push({
         key: `stock:${stock.id}`,
         kind: "lumber",
-        title: stock.name,
+        title: stock.name + finishNote(stock),
         detail: buy.map((b) => `${b.qty} × ${b.length} mm`).join(", "),
         amount: Math.round(metres * 100) / 100,
         unit: "m",
