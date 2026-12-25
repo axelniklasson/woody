@@ -166,6 +166,7 @@ export const COMMANDS: Command[] = [
 
   { id: "project.open", title: tk("Projects…"), group: "Project", key: "p", run: (s) => s.openDialog("projects") },
   { id: "project.new", title: tk("New project"), group: "Project", run: (s) => s.newProject() },
+  { id: "project.sharePicture", title: tk("Share a picture and link…"), group: "Project", run: (s) => s.openDialog("share") },
   { id: "project.share", title: tk("Copy share link"), group: "Project", key: "mod+shift+l", run: (s) => void copyShareLink(project(s), s.notify) },
   { id: "project.export", title: tk("Export project file"), group: "Project", run: (s) => downloadProject(project(s)) },
   { id: "project.import", title: tk("Import project file…"), group: "Project", run: (s) => s.openDialog("projects") },

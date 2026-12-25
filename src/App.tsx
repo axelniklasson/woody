@@ -7,13 +7,14 @@ import { PartsPanel } from "./components/PartsPanel";
 import { ProjectsDialog } from "./components/ProjectsDialog";
 import { PlanView } from "./components/PlanView";
 import { ShoppingView } from "./components/ShoppingView";
+import { ShareDialog } from "./components/ShareDialog";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StockPanel } from "./components/StockPanel";
 import { TemplateDialog } from "./components/TemplateDialog";
 import { Tour } from "./components/Tour";
 import { Icon, useMediaQuery } from "./components/ui";
 import { Viewport } from "./components/Viewport";
-import { copyShareLink, crossFade } from "./lib/actions";
+import { crossFade } from "./lib/actions";
 import { comboKeys, eventToCombo, isTyping } from "./lib/keys";
 import { decodeProject, payloadFromHash } from "./lib/share";
 import { LANGS, t, tk } from "./i18n";
@@ -142,7 +143,7 @@ export function App() {
           <button className="icon-btn" onClick={redo} disabled={!canRedo} aria-label={t("Redo")} title={t("Redo")}>
             <Icon name="redo" />
           </button>
-          <button className="icon-btn wide-only" onClick={() => void copyShareLink(project, notify)} aria-label={t("Copy share link")} title={t("Copy share link")}>
+          <button className="icon-btn" onClick={() => openDialog("share")} aria-label={t("Share")} title={t("Share")}>
             <Icon name="share" />
           </button>
           <button className="icon-btn" onClick={() => openDialog("projects")} aria-label={t("Projects")} title={t("Projects")}>
@@ -223,6 +224,7 @@ export function App() {
       {dialog === "templates" && <TemplateDialog />}
       {dialog === "shortcuts" && <ShortcutsDialog />}
       {dialog === "commands" && <CommandMenu />}
+      {dialog === "share" && <ShareDialog />}
       <Tour />
       {toast && <Toast key={toast} message={toast} />}
     </div>

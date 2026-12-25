@@ -62,6 +62,11 @@ computer, in Swedish (the default) and English.
   and English; the choice is remembered.
 - **Saving.** Projects autosave in the browser. Export and import a project
   file, or copy a share link that carries the whole project in the URL.
+- **Sharing.** The share button draws a picture of the model with its name
+  and size, signed "Made with Woody", and hands it to the device's share
+  sheet together with the link that opens the plan (on iPhone, Android and
+  Safari on a Mac). Elsewhere the picture can be saved and the link copied.
+  Parts in hidden layers are left out of the picture.
 
 All dimensions are millimetres. Stock sizes, the blade kerf and the snap grid
 are set per project under **Stock**.

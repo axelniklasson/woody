@@ -917,6 +917,33 @@ a.btn {
   font-size: 16px;
 }
 
+.share-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The picture is 4:5; holding its place keeps the dialog still while it is drawn. */
+  aspect-ratio: 4 / 5;
+  max-height: min(56dvh, 520px);
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f4f5f6;
+  overflow: hidden;
+}
+
+.share-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.share-preview p {
+  padding: 16px;
+  text-align: center;
+  color: #69707a;
+}
+
 .form {
   display: flex;
   flex-direction: column;
@@ -1850,8 +1877,22 @@ kbd {
     display: none !important;
   }
 
-  .topbar-actions .icon-btn {
-    width: 36px;
+  /* Six actions share the row with the project name: pack them close so the name keeps its room. */
+  .topbar {
+    column-gap: 6px;
+  }
+
+  .topbar-actions {
+    gap: 0;
+  }
+
+  .topbar-actions .icon-btn,
+  .topbar-actions .lang-btn {
+    width: 33px;
+  }
+
+  .project-name {
+    padding: 6px 4px;
   }
 
   .cmd-button {

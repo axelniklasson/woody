@@ -12,7 +12,7 @@ export type View = "design" | "cutlist" | "plan" | "shopping";
 /** What dragging does in the 3D view: slide along the floor, lift, or (with the rings) rotate. */
 export type MoveMode = "floor" | "height" | "rotate";
 export type Tab = "parts" | "edit" | "stock";
-export type Dialog = "projects" | "templates" | "shortcuts" | "commands" | null;
+export type Dialog = "projects" | "templates" | "shortcuts" | "commands" | "share" | null;
 
 const HISTORY_LIMIT = 100;
 const COALESCE_MS = 1200;
