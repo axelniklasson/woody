@@ -1,4 +1,5 @@
 import type { Part, Stock } from "../types";
+import { getLang, t } from "../i18n";
 import { makePart } from "./stock";
 
 export interface TableOptions {
@@ -29,7 +30,7 @@ export function buildTable(o: TableOptions): Part[] {
     for (const sz of [-1, 1]) {
       parts.push(
         makePart(o.legStock, {
-          name: "Leg",
+          name: t("Leg"),
           length: legLength,
           position: [sx * legX, legLength / 2, sz * legZ],
           rotation: [0, 0, 90],
@@ -40,17 +41,17 @@ export function buildTable(o: TableOptions): Part[] {
 
   const longRail = o.length - 2 * o.overhang - 2 * legT;
   const shortRail = o.width - 2 * o.overhang - 2 * legW;
-  const frame = (name: string, y: number) => {
+  const frame = (longName: string, shortName: string, y: number) => {
     for (const s of [-1, 1]) {
       parts.push(
         makePart(o.railStock, {
-          name: `${name}, long`,
+          name: longName,
           length: longRail,
           position: [0, y, s * (o.width / 2 - o.overhang - railT / 2)],
           rotation: [90, 0, 0],
         }),
         makePart(o.railStock, {
-          name: `${name}, short`,
+          name: shortName,
           length: shortRail,
           position: [s * (o.length / 2 - o.overhang - railT / 2), y, 0],
           rotation: [90, 0, 90],
@@ -58,12 +59,12 @@ export function buildTable(o: TableOptions): Part[] {
       );
     }
   };
-  frame("Apron", legLength - railW / 2);
-  if (o.stretchers) frame("Stretcher", Math.min(150, legLength / 3) + railW / 2);
+  frame(t("Apron, long"), t("Apron, short"), legLength - railW / 2);
+  if (o.stretchers) frame(t("Stretcher, long"), t("Stretcher, short"), Math.min(150, legLength / 3) + railW / 2);
 
   parts.push(
     makePart(o.topStock, {
-      name: "Top",
+      name: t("Top"),
       length: o.length,
       width: o.width,
       position: [0, o.height - top / 2, 0],
@@ -85,7 +86,7 @@ export interface BoxOptions {
 
 /** Four sides standing on edge, joined with butt or 45° mitred corners, and a bottom that sits inside. */
 export function buildBox(o: BoxOptions): Part[] {
-  const t = o.sideStock.thickness;
+  const wall = o.sideStock.thickness;
   const h = o.sideStock.kind === "lumber" ? o.sideStock.width : o.height;
   const miter = o.corners === "miter";
   const parts: Part[] = [];
@@ -107,20 +108,21 @@ export function buildBox(o: BoxOptions): Part[] {
     );
   };
 
-  const endLength = miter ? o.width : o.width - 2 * t;
-  side("Front", o.length, [0, h / 2, o.width / 2 - t / 2], [90, 0, 0], true);
-  side("Back", o.length, [0, h / 2, -(o.width / 2 - t / 2)], [90, 0, 0], false);
-  side("Left end", endLength, [-(o.length / 2 - t / 2), h / 2, 0], [90, 0, 90], true);
-  side("Right end", endLength, [o.length / 2 - t / 2, h / 2, 0], [90, 0, 90], false);
+  const endLength = miter ? o.width : o.width - 2 * wall;
+  side(t("Front"), o.length, [0, h / 2, o.width / 2 - wall / 2], [90, 0, 0], true);
+  // Branches on the language instead of translating by key: the same English word is also the "go back" button, which is another word in Swedish.
+  side(getLang() === "sv" ? "Baksida" : "Back", o.length, [0, h / 2, -(o.width / 2 - wall / 2)], [90, 0, 0], false);
+  side(t("Left end"), endLength, [-(o.length / 2 - wall / 2), h / 2, 0], [90, 0, 90], true);
+  side(t("Right end"), endLength, [o.length / 2 - wall / 2, h / 2, 0], [90, 0, 90], false);
 
   if (o.bottomStock) {
     const bt = o.bottomStock.thickness;
     const inner = makePart(o.bottomStock, {
-      name: "Bottom",
-      length: o.length - 2 * t,
+      name: t("Bottom"),
+      length: o.length - 2 * wall,
       position: [0, bt / 2, 0],
     });
-    if (o.bottomStock.kind === "sheet") inner.width = o.width - 2 * t;
+    if (o.bottomStock.kind === "sheet") inner.width = o.width - 2 * wall;
     parts.push(inner);
   }
   return parts;

@@ -1,11 +1,13 @@
 import type { ProductLink, Project } from "../types";
+import { t } from "../i18n";
 import type { CutList } from "./cutlist";
+import type { HardwareNeed } from "./plan";
 import { searchFor, type StoreProvider } from "./stores";
 
 export interface ShoppingLine {
-  /** `stock:<id>` or `supply:<id>`; the key products are pinned under. */
+  /** `stock:<id>`, `supply:<id>` or `hw:<key>`; the key products are pinned under. */
   key: string;
-  kind: "lumber" | "sheet" | "supply";
+  kind: "lumber" | "sheet" | "hardware" | "supply";
   title: string;
   /** What to put in the trolley, e.g. "2 × 4800, 1 × 2400". */
   detail: string;
@@ -16,7 +18,8 @@ export interface ShoppingLine {
   color?: string;
 }
 
-export function shoppingLines(project: Project, cutList: CutList): ShoppingLine[] {
+/** Materials from the cut list, then the hardware the assembly plan calls for, then the user's own supplies. */
+export function shoppingLines(project: Project, cutList: CutList, hardware: HardwareNeed[] = []): ShoppingLine[] {
   const lines: ShoppingLine[] = [];
   for (const section of cutList.sections) {
     const { stock, buy } = section;
@@ -27,7 +30,7 @@ export function shoppingLines(project: Project, cutList: CutList): ShoppingLine[
         key: `stock:${stock.id}`,
         kind: "sheet",
         title: stock.name,
-        detail: `${sheets} × ${stock.width} × ${stock.lengths[0] ?? 0} mm, ${stock.thickness} mm thick`,
+        detail: t("{qty} × {width} × {length} mm, {thickness} mm thick", { qty: sheets, width: stock.width, length: stock.lengths[0] ?? 0, thickness: stock.thickness }),
         amount: sheets,
         unit: "sheet",
         search: searchFor(stock),
@@ -47,12 +50,23 @@ export function shoppingLines(project: Project, cutList: CutList): ShoppingLine[
       });
     }
   }
+  for (const need of hardware) {
+    lines.push({
+      key: `hw:${need.key}`,
+      kind: "hardware",
+      title: need.name,
+      detail: `${need.qty} ${t("pc")}`,
+      amount: need.qty,
+      unit: "pc",
+      search: need.search,
+    });
+  }
   for (const supply of project.supplies) {
     lines.push({
       key: `supply:${supply.id}`,
       kind: "supply",
-      title: supply.name || "Unnamed supply",
-      detail: `${supply.qty} pc`,
+      title: supply.name || t("Unnamed supply"),
+      detail: `${supply.qty} ${t("pc")}`,
       amount: supply.qty,
       unit: "pc",
       search: supply.name,
@@ -65,9 +79,15 @@ export function productFor(project: Project, key: string, storeId: string): Prod
   return project.products[key]?.[storeId] ?? null;
 }
 
+/** Hardware comes in packs: how many to buy to cover the line. Everything else is bought by its own unit. */
+export function packsFor(line: ShoppingLine, product: ProductLink | null): number {
+  if (line.kind !== "hardware") return line.amount;
+  return Math.ceil(line.amount / Math.max(1, product?.pack ?? 1));
+}
+
 export function lineTotal(line: ShoppingLine, product: ProductLink | null): number | null {
   if (!product || product.price === null) return null;
-  return Math.round(product.price * line.amount * 100) / 100;
+  return Math.round(product.price * packsFor(line, product) * 100) / 100;
 }
 
 export interface StoreTotal {
@@ -102,9 +122,11 @@ export function shoppingText(project: Project, lines: ShoppingLine[], store: Sto
     const product = productFor(project, line.key, store.id);
     const total = lineTotal(line, product);
     const link = product?.url || store.searchUrl(line.search);
-    return `- ${line.title}: ${line.detail}${total === null ? "" : ` (${money(total, store.currency)})`}\n  ${link}`;
+    const packs = product?.pack && product.pack > 1 ? `, ${t("{packs} × pack of {pack}", { packs: packsFor(line, product), pack: product.pack })}` : "";
+    return `- ${line.title}: ${line.detail}${packs}${total === null ? "" : ` (${money(total, store.currency)})`}\n  ${link}`;
   });
   const sum = storeTotal(project, lines, store.id);
-  const footer = sum.priced ? `\nTotal at ${store.name}: ${money(sum.total, store.currency)}${sum.missing ? ` (${sum.missing} not priced)` : ""}` : "";
-  return `${project.name}, shopping list for ${store.name}\n\n${rows.join("\n")}${footer}\n`;
+  const words = { store: store.name, total: money(sum.total, store.currency), missing: sum.missing };
+  const footer = !sum.priced ? "" : `\n${sum.missing ? t("Total at {store}: {total} ({missing} not priced)", words) : t("Total at {store}: {total}", words)}`;
+  return `${t("{name}, shopping list for {store}", { name: project.name, store: store.name })}\n\n${rows.join("\n")}${footer}\n`;
 }

@@ -61,8 +61,27 @@ export interface Supply {
 export interface ProductLink {
   /** Product page on the store's own site, or empty. */
   url: string;
-  /** Lumber: per metre. Sheets: per sheet. Supplies: each. */
+  /** Lumber: per metre. Sheets: per sheet. Supplies: each. Hardware: per pack. */
   price: number | null;
+  /** Hardware only: how many pieces come in the pack the price is for. */
+  pack?: number;
+}
+
+/** How two touching parts are held together. */
+export type FastenerId = "screws" | "angled" | "bracket" | "hanger" | "dowels" | "glue" | "none";
+
+/** The user's choice for one joint; anything left out falls back to Woody's suggestion. */
+export interface JointChoice {
+  fastener: FastenerId;
+  /** How many screws, brackets, hangers or dowels; unset means the suggested number. */
+  qty?: number;
+}
+
+/** A to-do the user added to the assembly plan, e.g. "Sand and oil". */
+export interface PlanNote {
+  id: string;
+  text: string;
+  done: boolean;
 }
 
 export interface Project {
@@ -77,7 +96,12 @@ export interface Project {
   supplies: Supply[];
   /** The store the shopping list is shown for. */
   storeId: string;
-  /** Shopping line key (`stock:<id>` or `supply:<id>`) → store id → product. */
+  /** Shopping line key (`stock:<id>`, `supply:<id>` or `hw:<key>`) → store id → product. */
   products: Record<string, Record<string, ProductLink>>;
+  /** Joint key (the two part ids, sorted, joined with `|`) → chosen fastener. */
+  joints: Record<string, JointChoice>;
+  /** Assembly plan step keys that are ticked off. */
+  planDone: Record<string, true>;
+  planNotes: PlanNote[];
   updatedAt: number;
 }

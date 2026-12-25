@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Stock } from "../types";
+import { t } from "../i18n";
 import { stockLabel } from "../lib/stock";
 import { buildBox, buildTable } from "../lib/templates";
 import { useProject, useStore } from "../store";
@@ -70,66 +71,66 @@ export function TemplateDialog() {
   );
 
   return (
-    <Modal title="Start from a template" onClose={onClose}>
+    <Modal title={t("Start from a template")} onClose={onClose}>
       <div className="segmented wide" role="tablist">
         <button role="tab" aria-selected={kind === "table"} className={kind === "table" ? "on" : ""} onClick={() => setKind("table")}>
-          Table or workbench
+          {t("Table or workbench")}
         </button>
         <button role="tab" aria-selected={kind === "box"} className={kind === "box" ? "on" : ""} onClick={() => setKind("box")}>
-          Box or planter
+          {t("Box or planter")}
         </button>
       </div>
 
       {kind === "table" ? (
         <div className="form">
           <div className="grid-3">
-            <NumberField label="Length" value={table.length} min={200} onChange={(length) => setTable({ ...table, length })} />
-            <NumberField label="Width" value={table.width} min={200} onChange={(width) => setTable({ ...table, width })} />
-            <NumberField label="Height" value={table.height} min={150} onChange={(height) => setTable({ ...table, height })} />
+            <NumberField label={t("Length")} value={table.length} min={200} onChange={(length) => setTable({ ...table, length })} />
+            <NumberField label={t("Width")} value={table.width} min={200} onChange={(width) => setTable({ ...table, width })} />
+            <NumberField label={t("Height")} value={table.height} min={150} onChange={(height) => setTable({ ...table, height })} />
           </div>
-          <NumberField label="Top overhang" value={table.overhang} min={0} title="How far the top sticks out past the legs" onChange={(overhang) => setTable({ ...table, overhang })} />
-          {stockSelect("Legs", table.leg, lumber, (leg) => setTable({ ...table, leg }))}
-          {stockSelect("Aprons", table.rail, lumber, (rail) => setTable({ ...table, rail }))}
-          {stockSelect("Top", table.top, sheets.length ? sheets : project.stock, (top) => setTable({ ...table, top }))}
+          <NumberField label={t("Top overhang")} value={table.overhang} min={0} title={t("How far the top sticks out past the legs")} onChange={(overhang) => setTable({ ...table, overhang })} />
+          {stockSelect(t("Legs"), table.leg, lumber, (leg) => setTable({ ...table, leg }))}
+          {stockSelect(t("Aprons"), table.rail, lumber, (rail) => setTable({ ...table, rail }))}
+          {stockSelect(t("Top"), table.top, sheets.length ? sheets : project.stock, (top) => setTable({ ...table, top }))}
           <label className="check">
             <input type="checkbox" checked={table.stretchers} onChange={(e) => setTable({ ...table, stretchers: e.target.checked })} />
-            Lower stretchers between the legs
+            {t("Lower stretchers between the legs")}
           </label>
-          {tableTooSmall && <p className="note danger">Too small for these legs. Increase the size or reduce the overhang.</p>}
+          {tableTooSmall && <p className="note danger">{t("Too small for these legs. Increase the size or reduce the overhang.")}</p>}
         </div>
       ) : (
         <div className="form">
           <div className="grid-3">
-            <NumberField label="Length" value={box.length} min={50} onChange={(length) => setBox({ ...box, length })} />
-            <NumberField label="Width" value={box.width} min={50} onChange={(width) => setBox({ ...box, width })} />
+            <NumberField label={t("Length")} value={box.length} min={50} onChange={(length) => setBox({ ...box, length })} />
+            <NumberField label={t("Width")} value={box.width} min={50} onChange={(width) => setBox({ ...box, width })} />
             <NumberField
-              label="Height"
+              label={t("Height")}
               value={boxSide.kind === "lumber" ? boxSide.width : box.height}
               min={20}
               disabled={boxSide.kind === "lumber"}
-              title={boxSide.kind === "lumber" ? "One board high: set by the board width" : undefined}
+              title={boxSide.kind === "lumber" ? t("One board high: set by the board width") : undefined}
               onChange={(height) => setBox({ ...box, height })}
             />
           </div>
-          {stockSelect("Sides", box.side, project.stock, (side) => setBox({ ...box, side }))}
-          {stockSelect("Bottom", box.bottom, sheets, (bottom) => setBox({ ...box, bottom }), "No bottom")}
+          {stockSelect(t("Sides"), box.side, project.stock, (side) => setBox({ ...box, side }))}
+          {stockSelect(t("Bottom"), box.bottom, sheets, (bottom) => setBox({ ...box, bottom }), t("No bottom"))}
           <label className="field">
-            <span className="field-label">Corners</span>
+            <span className="field-label">{t("Corners")}</span>
             <span className="field-input">
               <select value={box.corners} onChange={(e) => setBox({ ...box, corners: e.target.value as "butt" | "miter" })}>
-                <option value="miter">45° mitred</option>
-                <option value="butt">Butt joints</option>
+                <option value="miter">{t("45° mitred")}</option>
+                <option value="butt">{t("Butt joints")}</option>
               </select>
             </span>
           </label>
-          {boxTooSmall && <p className="note danger">Too small for this material thickness.</p>}
+          {boxTooSmall && <p className="note danger">{t("Too small for this material thickness.")}</p>}
         </div>
       )}
 
       <footer className="modal-foot">
-        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn" onClick={onClose}>{t("Cancel")}</button>
         <button className="btn primary" disabled={kind === "table" ? tableTooSmall : boxTooSmall} onClick={create}>
-          Add to project
+          {t("Add to project")}
         </button>
       </footer>
     </Modal>

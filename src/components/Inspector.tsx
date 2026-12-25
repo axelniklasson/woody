@@ -1,4 +1,5 @@
 import type { EndCut, Part, Vec3 } from "../types";
+import { t } from "../i18n";
 import { cutsCollide, MAX_CUT_ANGLE, partBounds, rotateAboutWorldAxis, round } from "../lib/geometry";
 import { stockLabel } from "../lib/stock";
 import { useProject, useSelectedPart, useStore } from "../store";
@@ -17,7 +18,7 @@ export function Inspector() {
   if (!part) {
     return (
       <div className="panel-section">
-        <p className="empty">Select a part to edit its size, end cuts and position.</p>
+        <p className="empty">{t("Select a part to edit its size, end cuts and position.")}</p>
       </div>
     );
   }
@@ -33,9 +34,9 @@ export function Inspector() {
 
   return (
     <div className="panel-section inspector">
-      <TextField label="Name" value={part.name} onChange={(name) => set({ name }, "name")} />
+      <TextField label={t("Name")} value={part.name} onChange={(name) => set({ name }, "name")} />
       <label className="field">
-        <span className="field-label">Cut from</span>
+        <span className="field-label">{t("Cut from")}</span>
         <span className="field-input">
           <select value={part.stockId} onChange={(e) => setPartStock(part.id, e.target.value)}>
             {project.stock.map((s) => (
@@ -45,36 +46,36 @@ export function Inspector() {
         </span>
       </label>
 
-      <h3 className="section-title">Size</h3>
+      <h3 className="section-title">{t("Size")}</h3>
       <div className="grid-3">
-        <NumberField label="Length" value={part.length} min={1} onChange={(length) => set({ length }, "length")} />
+        <NumberField label={t("Length")} value={part.length} min={1} onChange={(length) => set({ length }, "length")} />
         <NumberField
-          label="Width"
+          label={t("Width")}
           value={part.width}
           min={1}
           disabled={!sheet}
-          title={sheet ? undefined : "Set by the stock this board is cut from"}
+          title={sheet ? undefined : t("Set by the stock this board is cut from")}
           onChange={(width) => set({ width }, "width")}
         />
-        <NumberField label="Thick" value={part.thickness} disabled title="Set by the stock" onChange={() => {}} />
+        <NumberField label={t("Thick")} value={part.thickness} disabled title={t("Set by the stock")} onChange={() => {}} />
       </div>
       {sheet && (
         <label className="check">
           <input type="checkbox" checked={part.grainLock} onChange={(e) => updatePart(part.id, { grainLock: e.target.checked })} />
-          Keep grain along the length
+          {t("Keep grain along the length")}
         </label>
       )}
 
-      <h3 className="section-title">End cuts</h3>
-      <CutEditor label="Start" cut={part.startCut} onChange={(startCut, f) => set({ startCut }, `start${f}`)} />
-      <CutEditor label="End" cut={part.endCut} onChange={(endCut, f) => set({ endCut }, `end${f}`)} />
+      <h3 className="section-title">{t("End cuts")}</h3>
+      <CutEditor label={t("Start")} flipLabel={t("Flip start cut")} cut={part.startCut} onChange={(startCut, f) => set({ startCut }, `start${f}`)} />
+      <CutEditor label={t("End")} flipLabel={t("Flip end cut")} cut={part.endCut} onChange={(endCut, f) => set({ endCut }, `end${f}`)} />
       {cutsCollide(part) ? (
-        <p className="note danger">These cuts cross each other. Make the board longer or the angles smaller.</p>
+        <p className="note danger">{t("These cuts cross each other. Make the board longer or the angles smaller.")}</p>
       ) : (
-        <p className="note">Length is measured long point to long point. Flip moves the long point to the other edge.</p>
+        <p className="note">{t("Length is measured long point to long point. Flip moves the long point to the other edge.")}</p>
       )}
 
-      <h3 className="section-title">Position</h3>
+      <h3 className="section-title">{t("Position")}</h3>
       <div className="grid-3">
         {AXES.map((axis, i) => (
           <NumberField key={axis} label={axis} value={part.position[i]} onChange={(v) => setVec("position", i, v)} />
@@ -88,10 +89,10 @@ export function Inspector() {
         }}
       >
         <Icon name="down" />
-        Drop to floor
+        {t("Drop to floor")}
       </button>
 
-      <h3 className="section-title">Rotation</h3>
+      <h3 className="section-title">{t("Rotation")}</h3>
       <div className="grid-3">
         {AXES.map((axis, i) => (
           <NumberField key={axis} label={axis} unit="°" value={part.rotation[i]} min={-360} max={360} step={5} onChange={(v) => setVec("rotation", i, v)} />
@@ -102,10 +103,10 @@ export function Inspector() {
           <button
             key={axis}
             className="btn"
-            title={`Turn 90° around the ${axis} axis`}
+            title={t("Turn 90° around the {axis} axis", { axis })}
             onClick={() => updatePart(part.id, { rotation: rotateAboutWorldAxis(part.rotation, i as 0 | 1 | 2, 90) })}
           >
-            Turn {axis}
+            {t("Turn {axis}", { axis })}
           </button>
         ))}
       </div>
@@ -113,47 +114,47 @@ export function Inspector() {
       <div className="inspector-actions">
         <button className="btn" onClick={() => duplicatePart(part.id)}>
           <Icon name="copy" />
-          Duplicate
+          {t("Duplicate")}
         </button>
         <button className="btn danger" onClick={() => removePart(part.id)}>
           <Icon name="trash" />
-          Delete
+          {t("Delete")}
         </button>
       </div>
     </div>
   );
 }
 
-function CutEditor({ label, cut, onChange }: { label: string; cut: EndCut; onChange(cut: EndCut, field: string): void }) {
+function CutEditor({ label, flipLabel, cut, onChange }: { label: string; flipLabel: string; cut: EndCut; onChange(cut: EndCut, field: string): void }) {
   const angled = cut.miter !== 0 || cut.bevel !== 0;
   return (
     <div className="cut-row">
       <span className="cut-label">{label}</span>
       <NumberField
-        label="Miter"
+        label={t("Miter")}
         unit="°"
         value={Math.abs(cut.miter)}
         min={0}
         max={MAX_CUT_ANGLE}
         step={0.5}
-        title="Saw table angle: a cut across the width"
+        title={t("Saw table angle: a cut across the width")}
         onChange={(v) => onChange({ ...cut, miter: cut.miter < 0 ? -v : v }, "miter")}
       />
       <NumberField
-        label="Bevel"
+        label={t("Bevel")}
         unit="°"
         value={Math.abs(cut.bevel)}
         min={0}
         max={MAX_CUT_ANGLE}
         step={0.5}
-        title="Blade tilt: a cut through the thickness"
+        title={t("Blade tilt: a cut through the thickness")}
         onChange={(v) => onChange({ ...cut, bevel: cut.bevel < 0 ? -v : v }, "bevel")}
       />
       <button
         className="icon-btn"
         disabled={!angled}
-        title="Flip the cut to lean the other way"
-        aria-label={`Flip ${label.toLowerCase()} cut`}
+        title={t("Flip the cut to lean the other way")}
+        aria-label={flipLabel}
         onClick={() => onChange({ miter: -cut.miter, bevel: -cut.bevel }, "flip")}
       >
         <Icon name="flip" />

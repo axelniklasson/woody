@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { Part } from "../types";
+import { setLang } from "../i18n";
 import { findOverlaps } from "./collide";
 import { buildCutList } from "./cutlist";
+import { findJoints } from "./joints";
+import { buildPlan, planProgress, planText } from "./plan";
 import { cutDepth, cutsCollide, localVertices, partBounds, projectBounds, rotateAboutWorldAxis } from "./geometry";
 import { packLinear, packSheets } from "./pack";
 import { decodeProject, encodeProject } from "./share";
-import { lineTotal, money, shoppingLines, shoppingText, storeTotal } from "./shopping";
+import { lineTotal, money, packsFor, shoppingLines, shoppingText, storeTotal } from "./shopping";
 import { snapPosition } from "./snap";
 import { defaultStock, emptyProject, makePart, sanitizeProject } from "./stock";
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
 import { buildBox, buildTable } from "./templates";
+
+// The assertions below are written against the English text.
+setLang("en");
 
 const stock = defaultStock();
 const byId = (id: string) => stock.find((s) => s.id === id)!;
@@ -62,6 +68,27 @@ describe("placement", () => {
     expect(near.position[0]).toBeCloseTo(0); // ends line up
     const far = snapPosition({ ...moving, position: [203, 22.5, 512] }, [fixed], [0, 2], 8, 10);
     expect(far.position[2]).toBeCloseTo(507.5); // low edge 464.5 lands on 460
+  });
+
+  it("lines a part up level with one across the room", () => {
+    const shelf = board({ length: 600, position: [0, 422.5, 0] }); // top at 445
+    const moving = board({ length: 600, position: [2000, 440, 1500] }); // top at 462.5, far away
+    const lifted = snapPosition(moving, [shelf], [1], 20, 10);
+    expect(lifted.position[1]).toBeCloseTo(422.5); // tops and bottoms level
+    expect(lifted.guides).toHaveLength(1);
+    expect(lifted.guides[0]).toMatchObject({ axis: 1, from: [2000, lifted.guides[0].at, 1500], to: [0, lifted.guides[0].at, 0] });
+
+    // Sliding: ends flush with a part far off to the side, and centred on it across.
+    const slid = snapPosition({ ...moving, position: [6, 440, 1500] }, [shelf], [0, 2], 20, 10);
+    expect(slid.position[0]).toBeCloseTo(0);
+    expect(slid.guides.map((g) => g.axis)).toEqual([0]);
+    const centred = snapPosition(board({ length: 200, position: [4, 440, 1500] }), [shelf], [0], 20, 10);
+    expect(centred.position[0]).toBeCloseTo(0); // middles line up, ends do not
+
+    // Out of reach of anything: no guide, the grid takes over.
+    const free = snapPosition({ ...moving, position: [2003, 600, 1500] }, [shelf], [1], 20, 10);
+    expect(free.guides).toHaveLength(0);
+    expect(free.position[1]).toBeCloseTo(602.5); // low edge 577.5 lands on 580
   });
 
   it("detects boards that cut into each other but not ones that touch", () => {
@@ -276,5 +303,118 @@ describe("stores and shopping", () => {
       },
     });
     expect(back.supplies).toEqual(project.supplies);
+  });
+});
+
+describe("assembly plan", () => {
+  const bench = () => {
+    const project = emptyProject("Bench");
+    project.parts = buildTable({
+      length: 1500, width: 700, height: 900, overhang: 30, stretchers: true,
+      legStock: byId("l-45x95"), railStock: byId("l-45x95"), topStock: byId("s-ply18"),
+    });
+    return project;
+  };
+  const planOf = (project: ReturnType<typeof bench>) => buildPlan(project, buildCutList(project).labels);
+  const hardware = (project: ReturnType<typeof bench>) => Object.fromEntries(planOf(project).hardware.map((h) => [h.key, h.qty]));
+
+  it("finds every place two parts touch", () => {
+    const joints = findJoints(bench().parts);
+    // Each leg meets two aprons and two stretchers end-on; the top sits on four legs and four aprons.
+    expect(joints.filter((j) => j.kind === "butt")).toHaveLength(20);
+    expect(joints.filter((j) => j.kind === "face")).toHaveLength(4);
+    const rail = joints.find((j) => j.kind === "face" && j.long > 1000)!;
+    expect([Math.round(rail.long), Math.round(rail.short), rail.throughDepth]).toEqual([1350, 45, 18]);
+  });
+
+  it("ignores parts that only come close", () => {
+    const a = board({ length: 400, position: [0, 22.5, 0] });
+    expect(findJoints([a, board({ length: 400, position: [0, 22.5, 95] })])).toHaveLength(1);
+    expect(findJoints([a, board({ length: 400, position: [0, 22.5, 97] })])).toHaveLength(0);
+  });
+
+  it("builds from the floor up and ends with the top", () => {
+    const project = bench();
+    const plan = planOf(project);
+    expect(plan.steps).toHaveLength(12);
+    expect(plan.steps.at(-1)!.part.name).toBe("Top");
+    expect(plan.steps.at(-1)!.joints).toHaveLength(8);
+    // Every part is either the starting leg or added by exactly one step.
+    expect(new Set(plan.steps.map((s) => s.part.id)).size).toBe(12);
+    for (const step of plan.steps) {
+      expect(step.joints.length).toBeGreaterThan(0);
+      for (const joint of step.joints) expect(step.placed).toContain(joint.other.id);
+    }
+  });
+
+  it("sizes screws to the wood and adds them up", () => {
+    // Long rails: straight through a 45 leg. Short rails: the leg is 95 deep there, so angled. Top: 18 ply.
+    expect(hardware(bench())).toEqual({ "screw:4x45": 26, "screw:5x70": 16, "screw:5x90": 16 });
+  });
+
+  it("swaps a joint to a joist hanger with its anchor screws", () => {
+    const project = bench();
+    const joint = findJoints(project.parts).find((j) => j.kind === "butt" && j.throughDepth === 45)!;
+    project.joints = { [joint.key]: { fastener: "hanger", qty: 2 } };
+    expect(hardware(project)).toEqual({ "screw:4x45": 26, "screw:5x70": 16, "screw:5x90": 14, "anchor:5x40": 24, "hanger:45x95": 2 });
+    // A fastener that does not suit the joint falls back to the suggestion.
+    const top = findJoints(project.parts).find((j) => j.kind === "face")!;
+    project.joints = { [top.key]: { fastener: "hanger" } };
+    expect(hardware(project)).toEqual({ "screw:4x45": 26, "screw:5x70": 16, "screw:5x90": 16 });
+  });
+
+  it("glues mitred corners and buys one bottle", () => {
+    const project = emptyProject("Box");
+    project.parts = buildBox({ length: 600, width: 400, height: 200, corners: "miter", sideStock: byId("l-22x145"), bottomStock: byId("s-ply12") });
+    const plan = planOf(project);
+    expect(plan.hardware.find((h) => h.key === "glue")).toMatchObject({ qty: 1, once: true });
+    // Screws into the 12 mm edge of the bottom stay thin.
+    expect(plan.hardware.filter((h) => h.key.startsWith("screw")).map((h) => h.key)).toEqual(["screw:3.5x50"]);
+  });
+
+  it("flags a part that touches nothing", () => {
+    const project = bench();
+    project.parts.push(board({ name: "Shelf", position: [3000, 22.5, 0] }));
+    const last = planOf(project).steps.at(-1)!;
+    expect([last.part.name, last.loose, last.joints.length]).toEqual(["Shelf", true, 0]);
+  });
+
+  it("tracks progress and writes a checklist", () => {
+    const project = bench();
+    const plan = planOf(project);
+    project.planDone = { [plan.steps[0].key]: true, "part:gone": true };
+    project.planNotes = [{ id: "n", text: "Sand and oil", done: true }];
+    expect(planProgress(project, plan)).toEqual({ done: 2, total: 14 });
+    const text = planText(project, plan, buildCutList(project).labels);
+    expect(text).toContain("- 16 × Wood screw 5 × 90");
+    expect(text).toContain("[x] 1. Attach A Stretcher, long");
+    expect(text).toContain("Same at each of the 4 joints.");
+    expect(text).toContain("[x] Sand and oil");
+  });
+
+  it("puts the hardware on the shopping list, priced by the pack", () => {
+    const project = bench();
+    const cutList = buildCutList(project);
+    const lines = shoppingLines(project, cutList, buildPlan(project, cutList.labels).hardware);
+    const screws = lines.find((l) => l.key === "hw:screw:4x45")!;
+    expect([screws.kind, screws.amount, screws.search]).toEqual(["hardware", 26, "träskruv 4x45"]);
+    expect(packsFor(screws, { url: "", price: 59, pack: 25 })).toBe(2);
+    expect(lineTotal(screws, { url: "", price: 59, pack: 25 })).toBe(118);
+    expect(lineTotal(screws, { url: "", price: 2 })).toBe(52);
+  });
+
+  it("keeps joint choices through a share link, minus anything stale", () => {
+    const project = bench();
+    const joint = findJoints(project.parts)[0];
+    const raw = JSON.parse(JSON.stringify(project));
+    raw.joints = { [joint.key]: { fastener: "bracket", qty: 2.4 }, "gone|also": { fastener: "glue" }, [`${joint.a}|x`]: { fastener: "nails" } };
+    raw.planDone = { [`part:${joint.a}`]: true, "part:gone": true, "prep:hardware": true };
+    raw.planNotes = [{ text: "Oil" }];
+    raw.products = { "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } }, "hw:<script>": { byggmax: { url: "", price: 1 } } };
+    const back = sanitizeProject(raw)!;
+    expect(back.joints).toEqual({ [joint.key]: { fastener: "bracket", qty: 2 } });
+    expect(back.planDone).toEqual({ [`part:${joint.a}`]: true, "prep:hardware": true });
+    expect(back.planNotes.map((n) => [n.text, n.done])).toEqual([["Oil", false]]);
+    expect(back.products).toEqual({ "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } } });
   });
 });

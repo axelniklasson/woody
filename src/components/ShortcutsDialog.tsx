@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { COMMANDS, GROUP_ORDER, keyFor, type Command } from "../commands";
+import { COMMANDS, GROUP_ORDER, GROUP_TITLES, keyFor, type Command } from "../commands";
+import { t } from "../i18n";
 import { comboKeys, eventToCombo } from "../lib/keys";
 import { useStore } from "../store";
 import { Icon, Modal } from "./ui";
@@ -27,7 +28,7 @@ export function ShortcutsDialog() {
       const clash = COMMANDS.find((c) => c.id !== recording && keyFor(c, keymap) === combo);
       if (clash) {
         setKey(clash.id, null);
-        notify(`Removed that shortcut from “${clash.title.replace(/…$/, "")}”`);
+        notify(t("Removed that shortcut from “{name}”", { name: t(clash.title).replace(/…$/, "") }));
       }
       if (combo === command.key) resetKey(command.id);
       else setKey(command.id, combo);
@@ -39,12 +40,12 @@ export function ShortcutsDialog() {
   const changed = Object.keys(keymap).length > 0;
 
   return (
-    <Modal title="Keyboard shortcuts" onClose={() => openDialog(null)} blockCancel={recording !== null}>
-      <p className="note">Click a shortcut, then press the keys you want for it. Esc cancels.</p>
+    <Modal title={t("Keyboard shortcuts")} onClose={() => openDialog(null)} blockCancel={recording !== null}>
+      <p className="note">{t("Click a shortcut, then press the keys you want for it. Esc cancels.")}</p>
       <div className="modal-scroll">
         {GROUP_ORDER.map((group) => (
           <section key={group}>
-            <h3 className="section-title">{group}</h3>
+            <h3 className="section-title">{t(GROUP_TITLES[group])}</h3>
             {COMMANDS.filter((c) => c.group === group).map((c) => (
               <Row
                 key={c.id}
@@ -62,10 +63,10 @@ export function ShortcutsDialog() {
       </div>
       <footer className="modal-foot">
         <button className="btn" disabled={!changed} onClick={resetKeys}>
-          Reset all to defaults
+          {t("Reset all to defaults")}
         </button>
         <button className="btn primary" onClick={() => openDialog(null)}>
-          Done
+          {t("Done")}
         </button>
       </footer>
     </Modal>
@@ -83,18 +84,18 @@ interface RowProps {
 }
 
 function Row({ command, combo, overridden, recording, onRecord, onClear, onReset }: RowProps) {
-  const title = command.title.replace(/…$/, "");
+  const title = t(command.title).replace(/…$/, "");
   return (
     <div className="shortcut-row">
       <span className="shortcut-title">{title}</span>
       {overridden && (
-        <button className="link-btn" onClick={onReset} title={`Back to the default${command.key ? "" : " (none)"}`}>
-          Reset
+        <button className="link-btn" onClick={onReset} title={command.key ? t("Back to the default") : t("Back to the default (none)")}>
+          {t("Reset")}
         </button>
       )}
-      <button className={`shortcut-key ${recording ? "recording" : ""}`} onClick={onRecord} aria-label={`Change shortcut for ${title}`}>
+      <button className={`shortcut-key ${recording ? "recording" : ""}`} onClick={onRecord} aria-label={t("Change shortcut for {name}", { name: title })}>
         {recording ? (
-          "Press keys…"
+          t("Press keys…")
         ) : combo ? (
           <span className="keys">
             {comboKeys(combo).map((k) => (
@@ -102,10 +103,10 @@ function Row({ command, combo, overridden, recording, onRecord, onClear, onReset
             ))}
           </span>
         ) : (
-          <span className="muted">Set shortcut</span>
+          <span className="muted">{t("Set shortcut")}</span>
         )}
       </button>
-      <button className="icon-btn small" disabled={!combo} onClick={onClear} aria-label={`Remove shortcut for ${title}`} title="Remove shortcut">
+      <button className="icon-btn small" disabled={!combo} onClick={onClear} aria-label={t("Remove shortcut for {name}", { name: title })} title={t("Remove shortcut")}>
         <Icon name="close" />
       </button>
     </div>

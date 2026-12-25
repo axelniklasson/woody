@@ -1,12 +1,14 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Part, ProductLink, Project, Stock, Supply } from "./types";
+import type { JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "./types";
 import { partBounds, projectBounds } from "./lib/geometry";
 import { emptyProject, makePart, newId } from "./lib/stock";
+import { DEFAULT_LANG, getLang, LANGS, setLang as applyLang, t, type Lang } from "./i18n";
+import type { SnapGuide } from "./lib/snap";
 import { cleanProductUrl, DEFAULT_STORE, storeById, STORES } from "./lib/stores";
 import { buildTable } from "./lib/templates";
 
-export type View = "design" | "cutlist" | "shopping";
+export type View = "design" | "cutlist" | "plan" | "shopping";
 export type MoveMode = "floor" | "height";
 export type Tab = "parts" | "edit" | "stock";
 export type Dialog = "projects" | "templates" | "shortcuts" | "commands" | null;
@@ -33,10 +35,13 @@ export interface State {
   tourDone: boolean;
   /** Shortcut overrides: command id → key combo, or null for unbound. */
   keymap: Record<string, string | null>;
+  lang: Lang;
   past: Project[];
   future: Project[];
   /** Bumped whenever the 3D view should re-frame the whole project. */
   fitTick: number;
+  /** Alignment lines shown while a part is being dragged. */
+  guides: SnapGuide[];
 
   setView(view: View): void;
   setTab(tab: Tab): void;
@@ -47,12 +52,14 @@ export interface State {
   select(id: string | null): void;
   notify(message: string): void;
   requestFit(): void;
+  setGuides(guides: SnapGuide[]): void;
   startTour(): void;
   setTourStep(step: number): void;
   endTour(): void;
   setKey(commandId: string, combo: string | null): void;
   resetKey(commandId: string): void;
   resetKeys(): void;
+  setLang(lang: Lang): void;
 
   /** Record an undo step now; follow with `updatePart(..., { history: false })` while dragging. */
   checkpoint(): void;
@@ -64,6 +71,11 @@ export interface State {
   updatePart(id: string, patch: Partial<Part>, opts?: { history?: boolean; coalesce?: string }): void;
   setPartStock(id: string, stockId: string): void;
   duplicatePart(id: string): void;
+  /**
+   * For dragging out a copy: leaves a twin where the part stands, which keeps the
+   * part's ticks and joint choices, so the part itself can be dragged away as the new one.
+   */
+  leaveCopy(id: string): void;
   removePart(id: string): void;
   toggleDone(ids: string[], done: boolean): void;
 
@@ -79,14 +91,27 @@ export interface State {
   updateSupply(id: string, patch: Partial<Supply>): void;
   removeSupply(id: string): void;
 
+  /** Choose how a joint is fixed; null goes back to Woody's suggestion. */
+  setJoint(key: string, choice: JointChoice | null): void;
+  setPlanDone(key: string, done: boolean): void;
+  addPlanNote(): void;
+  updatePlanNote(id: string, patch: Partial<PlanNote>): void;
+  removePlanNote(id: string): void;
+
   newProject(): void;
   openProject(id: string): void;
   deleteProject(id: string): void;
   importProject(project: Project): void;
 }
 
+/** Whether two projects are the same build, whatever their ids and dates. */
+function sameBuild(a: Project, b: Project): boolean {
+  const bare = (p: Project) => JSON.stringify({ ...p, id: "", updatedAt: 0, parts: p.parts.map((part) => ({ ...part, id: "" })) });
+  return bare(a) === bare(b);
+}
+
 function starterProject(): Project {
-  const project = emptyProject("Workbench");
+  const project = emptyProject(t("Workbench"));
   const stock = (id: string) => project.stock.find((s) => s.id === id)!;
   project.parts = buildTable({
     length: 1500,
@@ -108,10 +133,15 @@ function upgradeProject(p: Project): Project {
     supplies: p.supplies ?? [],
     storeId: STORES.some((s) => s.id === p.storeId) ? p.storeId : DEFAULT_STORE,
     products: p.products ?? {},
+    joints: p.joints ?? {},
+    planDone: p.planDone ?? {},
+    planNotes: p.planNotes ?? [],
   };
 }
 
 let lastCoalesce = { key: "", at: 0 };
+/** The projects the store starts with, so `merge` can tell that nothing has replaced them yet. */
+let initialProjects: State["projects"] | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useStore = create<State>()(
@@ -144,9 +174,10 @@ export const useStore = create<State>()(
       };
 
       const first = starterProject();
+      initialProjects = { [first.id]: first };
 
       return {
-        projects: { [first.id]: first },
+        projects: initialProjects,
         currentId: first.id,
         selectedId: null,
         view: "design",
@@ -159,9 +190,11 @@ export const useStore = create<State>()(
         tourStep: null,
         tourDone: false,
         keymap: {},
+        lang: DEFAULT_LANG,
         past: [],
         future: [],
         fitTick: 0,
+        guides: [],
 
         setView: (view) => set({ view }),
         setTab: (tab) => set({ tab }),
@@ -177,6 +210,9 @@ export const useStore = create<State>()(
           toastTimer = setTimeout(() => set({ toast: null }), 2600);
         },
         requestFit: () => set({ fitTick: get().fitTick + 1 }),
+        setGuides: (guides) => {
+          if (guides.length || get().guides.length) set({ guides });
+        },
         startTour: () => set({ tourStep: 0, dialog: null }),
         setTourStep: (tourStep) => set({ tourStep }),
         endTour: () => set({ tourStep: null, tourDone: true }),
@@ -186,6 +222,17 @@ export const useStore = create<State>()(
           set({ keymap });
         },
         resetKeys: () => set({ keymap: {} }),
+        setLang: (lang) => {
+          // The sample workbench has names in the language it was made in. While nobody has
+          // changed it, make it again in the new language instead of leaving it half translated.
+          const state = get();
+          const ids = Object.keys(state.projects);
+          const untouched = ids.length === 1 && sameBuild(state.projects[ids[0]], starterProject());
+          applyLang(lang);
+          if (!untouched) return set({ lang });
+          const first = starterProject();
+          set({ lang, projects: { [first.id]: first }, currentId: first.id, selectedId: null, past: [], future: [] });
+        },
 
         checkpoint: () => {
           const state = get();
@@ -274,6 +321,20 @@ export const useStore = create<State>()(
           mutate((p) => ({ ...p, parts: [...p.parts, copy] }));
           get().select(copy.id);
         },
+        leaveCopy: (id) => {
+          const stay = newId();
+          const swap = (key: string) => key.split(/([|:])/).map((bit) => (bit === id ? stay : bit)).join("");
+          const rekey = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).map(([k, v]) => [swap(k), v]));
+          mutate(
+            (p) => ({
+              ...p,
+              parts: p.parts.flatMap((part) => (part.id === id ? [{ ...part, id: stay }, { ...part, done: false }] : [part])),
+              joints: rekey(p.joints),
+              planDone: rekey(p.planDone),
+            }),
+            { history: false },
+          );
+        },
         removePart: (id) => {
           mutate((p) => ({ ...p, parts: p.parts.filter((part) => part.id !== id) }));
           if (get().selectedId === id) set({ selectedId: null });
@@ -285,8 +346,8 @@ export const useStore = create<State>()(
         addStock: (kind) => {
           const stock: Stock =
             kind === "sheet"
-              ? { id: newId(), kind, name: "New sheet", thickness: 18, width: 1220, lengths: [2440], color: "#e2c892" }
-              : { id: newId(), kind, name: "New board", thickness: 21, width: 95, lengths: [2400, 3600, 4800], color: "#d2a56c" };
+              ? { id: newId(), kind, name: t("New sheet"), thickness: 18, width: 1220, lengths: [2440], color: "#e2c892" }
+              : { id: newId(), kind, name: t("New board"), thickness: 21, width: 95, lengths: [2400, 3600, 4800], color: "#d2a56c" };
           mutate((p) => ({ ...p, stock: [...p.stock, stock] }));
         },
         updateStock: (id, patch) =>
@@ -322,13 +383,31 @@ export const useStore = create<State>()(
               const current = p.products[lineKey]?.[store.id] ?? { url: "", price: null };
               const next: ProductLink = { ...current, ...patch };
               if (patch.url !== undefined) next.url = cleanProductUrl(store, patch.url) ?? "";
+              if (!next.pack || next.pack <= 1) delete next.pack;
               const { [store.id]: _old, ...others } = p.products[lineKey] ?? {};
-              const perStore = next.url || next.price !== null ? { ...others, [store.id]: next } : others;
+              const perStore = next.url || next.price !== null || next.pack ? { ...others, [store.id]: next } : others;
               const { [lineKey]: _line, ...rest } = p.products;
               return { ...p, products: Object.keys(perStore).length ? { ...rest, [lineKey]: perStore } : rest };
             },
             { coalesce: `product:${lineKey}:${storeId}` },
           ),
+        setJoint: (key, choice) =>
+          mutate(
+            (p) => {
+              const { [key]: _old, ...rest } = p.joints;
+              return { ...p, joints: choice ? { ...rest, [key]: choice } : rest };
+            },
+            { coalesce: `joint:${key}` },
+          ),
+        setPlanDone: (key, done) =>
+          mutate((p) => {
+            const { [key]: _old, ...rest } = p.planDone;
+            return { ...p, planDone: done ? { ...rest, [key]: true } : rest };
+          }),
+        addPlanNote: () => mutate((p) => ({ ...p, planNotes: [...p.planNotes, { id: newId(), text: "", done: false }] })),
+        updatePlanNote: (id, patch) =>
+          mutate((p) => ({ ...p, planNotes: p.planNotes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }), { coalesce: `note:${id}` }),
+        removePlanNote: (id) => mutate((p) => ({ ...p, planNotes: p.planNotes.filter((n) => n.id !== id) })),
         addSupply: () => mutate((p) => ({ ...p, supplies: [...p.supplies, { id: newId(), name: "", qty: 1 }] })),
         updateSupply: (id, patch) =>
           mutate((p) => ({ ...p, supplies: p.supplies.map((x) => (x.id === id ? { ...x, ...patch } : x)) }), {
@@ -341,7 +420,7 @@ export const useStore = create<State>()(
           }),
 
         newProject: () => {
-          const project = emptyProject("Untitled project");
+          const project = emptyProject(t("Untitled project"));
           set((s) => ({
             projects: { ...s.projects, [project.id]: project },
             currentId: project.id,
@@ -359,7 +438,7 @@ export const useStore = create<State>()(
           const { [id]: _removed, ...rest } = get().projects;
           const remaining = Object.values(rest).sort((a, b) => b.updatedAt - a.updatedAt);
           if (remaining.length === 0) {
-            const project = emptyProject("Untitled project");
+            const project = emptyProject(t("Untitled project"));
             set({ projects: { [project.id]: project }, currentId: project.id, selectedId: null, past: [], future: [] });
             return;
           }
@@ -385,13 +464,21 @@ export const useStore = create<State>()(
     {
       name: "woody",
       version: 1,
-      partialize: (s) => ({ projects: s.projects, currentId: s.currentId, tourDone: s.tourDone, keymap: s.keymap }),
+      partialize: (s) => ({ projects: s.projects, currentId: s.currentId, tourDone: s.tourDone, keymap: s.keymap, lang: s.lang }),
       merge: (persisted, current) => {
-        const saved = persisted as Partial<Pick<State, "projects" | "currentId" | "tourDone" | "keymap">> | undefined;
-        if (!saved?.projects || Object.keys(saved.projects).length === 0) return current;
+        const saved = persisted as Partial<Pick<State, "projects" | "currentId" | "tourDone" | "keymap" | "lang">> | undefined;
+        const lang = LANGS.some((l) => l.id === saved?.lang) ? saved!.lang! : DEFAULT_LANG;
+        const builtIn = getLang();
+        applyLang(lang);
+        if (!saved?.projects || Object.keys(saved.projects).length === 0) {
+          // The starter project was named before the saved language was known: name it again if that differs.
+          if (lang === builtIn || current.projects !== initialProjects) return { ...current, lang };
+          const first = starterProject();
+          return { ...current, projects: { [first.id]: first }, currentId: first.id, lang };
+        }
         const projects = Object.fromEntries(Object.entries(saved.projects).map(([id, p]) => [id, upgradeProject(p)]));
         const currentId = saved.currentId && projects[saved.currentId] ? saved.currentId : Object.keys(projects)[0];
-        return { ...current, projects, currentId, tourDone: !!saved.tourDone, keymap: saved.keymap ?? {} };
+        return { ...current, projects, currentId, tourDone: !!saved.tourDone, keymap: saved.keymap ?? {}, lang };
       },
     },
   ),

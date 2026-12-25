@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { t } from "../i18n";
 
 /** Millimetres for display: at most one decimal, no trailing zero. */
 export function fmt(value: number): string {
@@ -109,7 +110,7 @@ export function Modal({ title, onClose, children, blockCancel }: { title: string
       <div className="modal-body">
         <header className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button className="icon-btn" onClick={onClose} aria-label={t("Close")}>
             <Icon name="close" />
           </button>
         </header>

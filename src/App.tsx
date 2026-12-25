@@ -5,6 +5,7 @@ import { CutListView } from "./components/CutListView";
 import { Inspector } from "./components/Inspector";
 import { PartsPanel } from "./components/PartsPanel";
 import { ProjectsDialog } from "./components/ProjectsDialog";
+import { PlanView } from "./components/PlanView";
 import { ShoppingView } from "./components/ShoppingView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StockPanel } from "./components/StockPanel";
@@ -15,6 +16,7 @@ import { Viewport } from "./components/Viewport";
 import { copyShareLink } from "./lib/actions";
 import { comboKeys, eventToCombo, isTyping } from "./lib/keys";
 import { decodeProject, payloadFromHash } from "./lib/share";
+import { LANGS, t, tk } from "./i18n";
 import { useProject, useStore, type View } from "./store";
 
 /** Shown as a popover so it sits above any open dialog. */
@@ -32,9 +34,10 @@ function Toast({ message }: { message: string }) {
 }
 
 const VIEWS: { id: View; label: string }[] = [
-  { id: "design", label: "Design" },
-  { id: "cutlist", label: "Cut list" },
-  { id: "shopping", label: "Shopping" },
+  { id: "design", label: tk("Design") },
+  { id: "cutlist", label: tk("Cut list") },
+  { id: "plan", label: tk("Plan") },
+  { id: "shopping", label: tk("Shopping") },
 ];
 
 export function App() {
@@ -53,6 +56,8 @@ export function App() {
   const redo = useStore((s) => s.redo);
   const updateProject = useStore((s) => s.updateProject);
   const startTour = useStore((s) => s.startTour);
+  const lang = useStore((s) => s.lang);
+  const setLang = useStore((s) => s.setLang);
   const menuKey = useStore((s) => keyFor(COMMANDS.find((c) => c.id === "help.commands")!, s.keymap));
   const narrow = useMediaQuery("(max-width: 899px)");
 
@@ -65,9 +70,9 @@ export function App() {
       const shared = await decodeProject(payload);
       if (shared) {
         useStore.getState().importProject(shared);
-        notify(`Opened shared project “${shared.name}”`);
+        notify(t("Opened shared project “{name}”", { name: shared.name }));
       } else {
-        notify("That share link could not be read");
+        notify(t("That share link could not be read"));
       }
     };
     void load();
@@ -120,33 +125,41 @@ export function App() {
           className="project-name"
           value={project.name}
           maxLength={80}
-          aria-label="Project name"
+          aria-label={t("Project name")}
           onChange={(e) => updateProject({ name: e.target.value })}
         />
-        <nav className="segmented view-switch" aria-label="View" data-tour="view-switch">
+        <nav className="segmented view-switch" aria-label={t("View")} data-tour="view-switch">
           {VIEWS.map((v) => (
             <button key={v.id} className={view === v.id ? "on" : ""} aria-current={view === v.id ? "page" : undefined} onClick={() => setView(v.id)}>
-              {v.label}
+              {t(v.label)}
             </button>
           ))}
         </nav>
         <div className="topbar-actions">
-          <button className="icon-btn" onClick={undo} disabled={!canUndo} aria-label="Undo" title="Undo">
+          <button className="icon-btn" onClick={undo} disabled={!canUndo} aria-label={t("Undo")} title={t("Undo")}>
             <Icon name="undo" />
           </button>
-          <button className="icon-btn" onClick={redo} disabled={!canRedo} aria-label="Redo" title="Redo">
+          <button className="icon-btn" onClick={redo} disabled={!canRedo} aria-label={t("Redo")} title={t("Redo")}>
             <Icon name="redo" />
           </button>
-          <button className="icon-btn wide-only" onClick={() => void copyShareLink(project, notify)} aria-label="Copy share link" title="Copy share link">
+          <button className="icon-btn wide-only" onClick={() => void copyShareLink(project, notify)} aria-label={t("Copy share link")} title={t("Copy share link")}>
             <Icon name="share" />
           </button>
-          <button className="icon-btn" onClick={() => openDialog("projects")} aria-label="Projects" title="Projects">
+          <button className="icon-btn" onClick={() => openDialog("projects")} aria-label={t("Projects")} title={t("Projects")}>
             <Icon name="folder" />
           </button>
-          <button className="icon-btn" onClick={startTour} aria-label="Tutorial" title="Show the tutorial">
+          <button
+            className="lang-btn"
+            onClick={() => setLang(lang === "sv" ? "en" : "sv")}
+            aria-label={lang === "sv" ? "Switch to English" : "Byt till svenska"}
+            title={lang === "sv" ? "Switch to English" : "Byt till svenska"}
+          >
+            {LANGS.find((l) => l.id === lang)?.short}
+          </button>
+          <button className="icon-btn wide-only" onClick={startTour} aria-label={t("Tutorial")} title={t("Show the tutorial")}>
             <Icon name="help" />
           </button>
-          <button className="cmd-button" onClick={() => openDialog("commands")} aria-label="Command menu" title="Command menu" data-tour="commands">
+          <button className="cmd-button" onClick={() => openDialog("commands")} aria-label={t("Command menu")} title={t("Command menu")} data-tour="commands">
             <Icon name="search" />
             {menuKey && (
               <span className="keys wide-only">
@@ -161,6 +174,8 @@ export function App() {
 
       {view === "cutlist" ? (
         <CutListView />
+      ) : view === "plan" ? (
+        <PlanView />
       ) : view === "shopping" ? (
         <ShoppingView />
       ) : narrow ? (
@@ -168,9 +183,9 @@ export function App() {
           <Viewport />
           <section className="sheet-panel" data-tour={tab === "edit" ? "inspector" : undefined}>
             <div className="tabs" role="tablist">
-              {(["parts", "edit", "stock"] as const).map((t) => (
-                <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} data-tour={t === "stock" ? "tab-stock" : undefined} onClick={() => setTab(t)}>
-                  {t === "parts" ? "Parts" : t === "edit" ? "Edit" : "Stock"}
+              {(["parts", "edit", "stock"] as const).map((id) => (
+                <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} data-tour={id === "stock" ? "tab-stock" : undefined} onClick={() => setTab(id)}>
+                  {id === "parts" ? t("Parts") : id === "edit" ? t("Edit") : t("Stock")}
                 </button>
               ))}
             </div>
@@ -186,17 +201,17 @@ export function App() {
           <aside className="side">
             <div className="tabs" role="tablist">
               <button role="tab" aria-selected={sideTab === "parts"} className={sideTab === "parts" ? "on" : ""} onClick={() => setTab("parts")}>
-                Parts
+                {t("Parts")}
               </button>
               <button role="tab" aria-selected={sideTab === "stock"} className={sideTab === "stock" ? "on" : ""} data-tour="tab-stock" onClick={() => setTab("stock")}>
-                Stock
+                {t("Stock")}
               </button>
             </div>
             <div className="panel-scroll">{sideTab === "parts" ? <PartsPanel /> : <StockPanel />}</div>
           </aside>
           <Viewport />
           <aside className="side right" data-tour="inspector">
-            <div className="panel-title">Selected part</div>
+            <div className="panel-title">{t("Selected part")}</div>
             <div className="panel-scroll">
               <Inspector />
             </div>

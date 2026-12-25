@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { COMMANDS, GROUP_ORDER, keyFor } from "../commands";
+import { COMMANDS, GROUP_ORDER, GROUP_TITLES, keyFor } from "../commands";
+import { t } from "../i18n";
 import { comboKeys } from "../lib/keys";
 import { stockLabel } from "../lib/stock";
 import { useStore, type State } from "../store";
@@ -48,14 +49,14 @@ export function CommandMenu() {
     for (const group of GROUP_ORDER) {
       for (const c of COMMANDS) {
         if (c.group !== group || c.id === "help.commands" || (c.when && !c.when(state))) continue;
-        base.push({ id: c.id, title: c.title, group: c.group, key: keyFor(c, keymap), run: c.run });
+        base.push({ id: c.id, title: t(c.title), group: t(GROUP_TITLES[c.group]), key: keyFor(c, keymap), run: c.run });
       }
     }
     for (const stock of project.stock) {
       base.push({
         id: `add:${stock.id}`,
-        title: `Add ${stock.kind === "sheet" ? "panel" : "board"}: ${stockLabel(stock)}`,
-        group: "Add part",
+        title: stock.kind === "sheet" ? t("Add panel: {name}", { name: stockLabel(stock) }) : t("Add board: {name}", { name: stockLabel(stock) }),
+        group: t("Add part"),
         key: null,
         run: (s) => {
           s.setView("design");
@@ -66,7 +67,7 @@ export function CommandMenu() {
     }
     for (const p of Object.values(projects).sort((a, b) => b.updatedAt - a.updatedAt)) {
       if (p.id === currentId) continue;
-      base.push({ id: `open:${p.id}`, title: `Open project: ${p.name}`, group: "Projects", key: null, run: (s) => s.openProject(p.id) });
+      base.push({ id: `open:${p.id}`, title: t("Open project: {name}", { name: p.name }), group: t("Projects"), key: null, run: (s) => s.openProject(p.id) });
     }
     return base;
   }, [keymap, projects, currentId]);
@@ -99,7 +100,7 @@ export function CommandMenu() {
     <dialog
       ref={dialog}
       className="cmdk"
-      aria-label="Command menu"
+      aria-label={t("Command menu")}
       onClose={() => {
         if (useStore.getState().dialog === "commands") openDialog(null);
       }}
@@ -113,8 +114,8 @@ export function CommandMenu() {
           <input
             autoFocus
             type="text"
-            placeholder="Type a command or search…"
-            aria-label="Search commands"
+            placeholder={t("Type a command or search…")}
+            aria-label={t("Search commands")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -135,8 +136,8 @@ export function CommandMenu() {
           />
           <kbd>Esc</kbd>
         </div>
-        <div className="cmdk-list" ref={list} role="listbox" aria-label="Commands">
-          {shown.length === 0 && <p className="cmdk-empty">Nothing matches “{query}”.</p>}
+        <div className="cmdk-list" ref={list} role="listbox" aria-label={t("Commands")}>
+          {shown.length === 0 && <p className="cmdk-empty">{t("Nothing matches “{query}”.", { query })}</p>}
           {shown.map((item, i) => (
             <div key={item.id}>
               {grouped && (i === 0 || shown[i - 1].group !== item.group) && <div className="cmdk-group">{item.group}</div>}

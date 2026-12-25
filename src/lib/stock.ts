@@ -1,4 +1,5 @@
-import type { Part, ProductLink, Project, Stock, Supply } from "../types";
+import type { FastenerId, JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "../types";
+import { t } from "../i18n";
 import { cleanProductUrl, DEFAULT_STORE, STORES } from "./stores";
 
 export function newId(): string {
@@ -32,7 +33,7 @@ export function makePart(stock: Stock, fields: Partial<Part> = {}): Part {
   const sheet = stock.kind === "sheet";
   return {
     id: newId(),
-    name: sheet ? "Panel" : "Board",
+    name: sheet ? t("Panel") : t("Board"),
     stockId: stock.id,
     length: 600,
     width: sheet ? 400 : stock.width,
@@ -58,9 +59,14 @@ export function emptyProject(name: string): Project {
     supplies: [],
     storeId: DEFAULT_STORE,
     products: {},
+    joints: {},
+    planDone: {},
+    planNotes: [],
     updatedAt: Date.now(),
   };
 }
+
+const FASTENERS: FastenerId[] = ["screws", "angled", "bracket", "hanger", "dowels", "glue", "none"];
 
 /** Accepts anything shaped roughly like a project and fills in what is missing. */
 export function sanitizeProject(raw: unknown): Project | null {
@@ -80,7 +86,7 @@ export function sanitizeProject(raw: unknown): Project | null {
     .map((s) => ({
       id: s.id,
       kind: s.kind === "sheet" ? "sheet" : "lumber",
-      name: String(s.name ?? "Stock").slice(0, 60),
+      name: String(s.name ?? t("Stock")).slice(0, 60),
       thickness: Math.max(1, num(s.thickness, 18)),
       width: Math.max(1, num(s.width, 95)),
       lengths: Array.isArray(s.lengths) ? s.lengths.map((l) => num(l, 0)).filter((l) => l > 0) : [2400],
@@ -94,7 +100,7 @@ export function sanitizeProject(raw: unknown): Project | null {
     .filter((p): p is Part => !!p && typeof p === "object" && ids.has((p as Part).stockId))
     .map((p) => ({
       id: typeof p.id === "string" ? p.id : newId(),
-      name: String(p.name ?? "Part").slice(0, 60),
+      name: String(p.name ?? t("Part")).slice(0, 60),
       stockId: p.stockId,
       length: Math.max(1, num(p.length, 600)),
       width: Math.max(1, num(p.width, 95)),
@@ -118,22 +124,42 @@ export function sanitizeProject(raw: unknown): Project | null {
 
   // Keep only products for lines and stores that exist, on the store's own site.
   const lineKeys = new Set([...stock.map((x) => `stock:${x.id}`), ...supplies.map((x) => `supply:${x.id}`)]);
+  const known = (key: string) => lineKeys.has(key) || /^hw:[a-z]+(:[0-9.x]+)?$/.test(key);
   const products: Project["products"] = {};
   const rawProducts = r.products && typeof r.products === "object" ? r.products : {};
   for (const [key, perStore] of Object.entries(rawProducts)) {
-    if (!lineKeys.has(key) || !perStore || typeof perStore !== "object") continue;
+    if (!known(key) || !perStore || typeof perStore !== "object") continue;
     for (const store of STORES) {
       const link = (perStore as Record<string, Partial<ProductLink> | undefined>)[store.id];
       if (!link || typeof link !== "object") continue;
       const url = typeof link.url === "string" ? (cleanProductUrl(store, link.url) ?? "") : "";
       const price = typeof link.price === "number" && Number.isFinite(link.price) && link.price >= 0 ? link.price : null;
-      if (url || price !== null) (products[key] ??= {})[store.id] = { url, price };
+      const pack = typeof link.pack === "number" && Number.isFinite(link.pack) && link.pack > 1 ? Math.round(link.pack) : null;
+      if (url || price !== null || pack) (products[key] ??= {})[store.id] = { url, price, ...(pack ? { pack } : {}) };
     }
   }
 
+  // Joint choices and ticks only make sense for parts that are still there.
+  const partIds = new Set(parts.map((p) => p.id));
+  const joints: Project["joints"] = {};
+  for (const [key, choice] of Object.entries(r.joints && typeof r.joints === "object" ? r.joints : {})) {
+    const c = choice as Partial<JointChoice> | null;
+    if (!c || !key.split("|").every((id) => partIds.has(id)) || !FASTENERS.includes(c.fastener as FastenerId)) continue;
+    const qty = typeof c.qty === "number" && Number.isFinite(c.qty) && c.qty >= 1 ? Math.min(999, Math.round(c.qty)) : null;
+    joints[key] = { fastener: c.fastener as FastenerId, ...(qty ? { qty } : {}) };
+  }
+  const planDone: Project["planDone"] = {};
+  for (const [key, done] of Object.entries(r.planDone && typeof r.planDone === "object" ? r.planDone : {})) {
+    if (done === true && (key === "prep:hardware" || (key.startsWith("part:") && partIds.has(key.slice(5))))) planDone[key] = true;
+  }
+  const planNotes: PlanNote[] = (Array.isArray(r.planNotes) ? r.planNotes : [])
+    .filter((x): x is PlanNote => !!x && typeof x === "object")
+    .slice(0, 100)
+    .map((x) => ({ id: typeof x.id === "string" ? x.id : newId(), text: String(x.text ?? "").slice(0, 200), done: !!x.done }));
+
   return {
     id: newId(),
-    name: String(r.name ?? "Imported project").slice(0, 80),
+    name: String(r.name ?? t("Imported project")).slice(0, 80),
     parts,
     stock,
     kerf: Math.max(0, num(r.kerf, 3)),
@@ -141,6 +167,9 @@ export function sanitizeProject(raw: unknown): Project | null {
     supplies,
     storeId: STORES.some((x) => x.id === r.storeId) ? String(r.storeId) : DEFAULT_STORE,
     products,
+    joints,
+    planDone,
+    planNotes,
     updatedAt: Date.now(),
   };
 }

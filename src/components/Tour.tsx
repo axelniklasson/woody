@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { getLang, t, tk } from "../i18n";
 import { comboKeys, isTyping } from "../lib/keys";
 import { useStore, type State } from "../store";
 import { Icon, useMediaQuery } from "./ui";
@@ -12,13 +13,14 @@ interface Snapshot {
 interface Step {
   /** Element to light up; without one the card sits in the middle of the screen. */
   target?: string;
+  /** English text marked with `tk`; shown through `t`. */
   title: string;
   body(touch: boolean): ReactNode;
   /** Puts the app in the state this step talks about. */
   prepare?(s: State): void;
   /** For hands-on steps: true once the user has done the thing, compared with when the step began. */
   done?(s: State, start: Snapshot): boolean;
-  /** Shown on hands-on steps until `done`. */
+  /** Shown on hands-on steps until `done`. Marked with `tk`; shown through `t`. */
   tryIt?: string;
 }
 
@@ -41,66 +43,77 @@ function Keys({ combo }: { combo: string }) {
 
 const STEPS: Step[] = [
   {
-    title: "Welcome to Woody",
-    body: () => (
-      <>
-        Plan a build from real boards and panels in 3D, then get a cut list and a shopping list. This walk-through takes about a minute, and you
-        try each thing as you go.
-      </>
-    ),
+    title: tk("Welcome to Woody"),
+    body: () =>
+      t("Plan a build from real boards and panels in 3D, then get a cut list and a shopping list. This walk-through takes about a minute, and you try each thing as you go."),
   },
   {
     target: '[data-tour="viewport"]',
-    title: "Your workshop floor",
+    title: tk("Your workshop floor"),
     prepare: (s) => s.setView("design"),
     body: (touch) =>
-      touch ? (
-        <>Drag with one finger to look around. Pinch to zoom, and drag with two fingers to move the view. The grid squares are 100 mm.</>
-      ) : (
-        <>Drag to look around, scroll to zoom, and right-drag to move the view. The grid squares are 100 mm. The workbench is a sample to play with.</>
-      ),
+      touch
+        ? t("Drag with one finger to look around. Pinch to zoom, and drag with two fingers to move the view. The grid squares are 100 mm.")
+        : t("Drag to look around, scroll to zoom, and right-drag to move the view. The grid squares are 100 mm. The workbench is a sample to play with."),
   },
   {
     target: '[data-tour="add"]',
-    title: "Add a board",
+    title: tk("Add a board"),
     prepare: (s) => {
       s.setView("design");
       s.setTab("parts");
     },
-    body: () => (
-      <>
-        Every part is cut from a stock size. Pick one and press <b>Add</b> to put a board on the floor. Templates build a whole table or box from a
-        few measurements.
-      </>
-    ),
-    tryIt: "Press Add to continue",
+    body: () =>
+      getLang() === "sv" ? (
+        <>
+          Varje del kapas ur en virkesdimension. Välj en och tryck på <b>Lägg till</b> för att lägga en bräda på golvet. Mallar bygger ett helt
+          bord eller en hel låda utifrån några få mått.
+        </>
+      ) : (
+        <>
+          Every part is cut from a stock size. Pick one and press <b>Add</b> to put a board on the floor. Templates build a whole table or box from
+          a few measurements.
+        </>
+      ),
+    tryIt: tk("Press Add to continue"),
     done: (s, start) => current(s).parts.length > start.parts,
   },
   {
     target: '[data-tour="viewport"]',
-    title: "Select a part",
+    title: tk("Select a part"),
     prepare: (s) => {
       s.setView("design");
       s.select(null);
     },
-    body: (touch) => <>{touch ? "Tap" : "Click"} any part in the 3D view. The selected part turns blue and shows its length, width and thickness.</>,
-    tryIt: "Select a part to continue",
+    body: (touch) =>
+      touch
+        ? t("Tap any part in the 3D view. The selected part turns blue and shows its length, width and thickness.")
+        : t("Click any part in the 3D view. The selected part turns blue and shows its length, width and thickness."),
+    tryIt: tk("Select a part to continue"),
     done: (s) => s.selectedId !== null,
   },
   {
     target: '[data-tour="viewport"]',
-    title: "Move it",
+    title: tk("Move it"),
     prepare: (s) => {
       s.setView("design");
       if (!s.selectedId && current(s).parts[0]) s.select(current(s).parts[0].id);
     },
-    body: () => (
-      <>
-        Now drag the selected part. It snaps to the faces of other parts and to the grid. With <b>Slide</b> on (top left) it moves along the
-        floor; switch to <b>Lift</b> to move it up and down.
-      </>
-    ),
-    tryIt: "Drag the part to continue",
+    body: () =>
+      getLang() === "sv" ? (
+        <>
+          Dra nu den markerade delen. Den fäster mot andra delar och hamnar i linje med dem; rosa linjer visar vad den linjerade mot. Med{" "}
+          <b>Skjut</b> på (uppe till vänster) rör den sig längs golvet; byt till <b>Lyft</b> för att flytta den upp och ner. Håll ned{" "}
+          <Keys combo="mod" /> medan du drar för att dra ut en kopia.
+        </>
+      ) : (
+        <>
+          Now drag the selected part. It snaps against other parts and lines up level with them; pink lines show what it lined up with. With{" "}
+          <b>Slide</b> on (top left) it moves along the floor; switch to <b>Lift</b> to move it up and down. Hold <Keys combo="mod" /> while
+          dragging to pull out a copy.
+        </>
+      ),
+    tryIt: tk("Drag the part to continue"),
     done: (s, start) => {
       const now = snapshot(s);
       return now.selectedId === start.selectedId && now.position !== "" && now.position !== start.position;
@@ -108,54 +121,64 @@ const STEPS: Step[] = [
   },
   {
     target: '[data-tour="inspector"]',
-    title: "Exact sizes and angled cuts",
+    title: tk("Exact sizes and angled cuts"),
     prepare: (s) => {
       s.setView("design");
       if (!s.selectedId && current(s).parts[0]) s.select(current(s).parts[0].id);
       s.setTab("edit");
     },
-    body: () => (
-      <>
-        Type the length, position and rotation here. <b>End cuts</b> put a miter or a bevel on either end of the board; the length always
-        measures the longest point.
-      </>
-    ),
+    body: () =>
+      getLang() === "sv" ? (
+        <>
+          Skriv in längd, position och rotation här. <b>Ändkap</b> ger en gering eller en fasning i valfri ände av brädan; längden mäts alltid
+          till den längsta spetsen.
+        </>
+      ) : (
+        <>
+          Type the length, position and rotation here. <b>End cuts</b> put a miter or a bevel on either end of the board; the length always
+          measures the longest point.
+        </>
+      ),
   },
   {
     target: '[data-tour="tab-stock"]',
-    title: "What you can buy",
+    title: tk("What you can buy"),
     prepare: (s) => s.setView("design"),
-    body: () => <>Stock lists the board and sheet sizes your yard sells, plus the width of your saw blade. Change them to match your shop.</>,
+    body: () => t("Stock lists the board and sheet sizes your yard sells, plus the width of your saw blade. Change them to match your shop."),
   },
   {
     target: '[data-tour="page"]',
-    title: "The cut list",
+    title: tk("The cut list"),
     prepare: (s) => s.setView("cutlist"),
-    body: () => (
-      <>
-        Identical parts are grouped and lettered, then laid out on the boards and sheets to buy, allowing for the blade. Tick parts off as you cut
-        them, or print the page.
-      </>
-    ),
+    body: () =>
+      t("Identical parts are grouped and lettered, then laid out on the boards and sheets to buy, allowing for the blade. Tick parts off as you cut them, or print the page."),
   },
   {
     target: '[data-tour="page"]',
-    title: "Shopping",
+    title: tk("The assembly plan"),
+    prepare: (s) => s.setView("plan"),
+    body: () =>
+      t("Wherever two parts touch, Woody suggests screws, brackets, joist hangers or glue and lists the build step by step, from the floor up. Change how any joint is fixed, and tick steps off as you go."),
+  },
+  {
+    target: '[data-tour="page"]',
+    title: tk("Shopping"),
     prepare: (s) => s.setView("shopping"),
-    body: () => (
-      <>
-        Pick a store and search it for each material in one tap. Paste the product link and price you settle on, and Woody totals the trip and
-        compares stores.
-      </>
-    ),
+    body: () =>
+      t("Pick a store and search it for each material in one tap. Paste the product link and price you settle on, and Woody totals the trip and compares stores."),
   },
   {
     target: '[data-tour="commands"]',
-    title: "Everything in one menu",
+    title: tk("Everything in one menu"),
     prepare: (s) => s.setView("design"),
     body: (touch) =>
       touch ? (
-        <>This button opens the command menu: search for any action, another project, or this tutorial.</>
+        t("This button opens the command menu: search for any action, another project, or this tutorial.")
+      ) : getLang() === "sv" ? (
+        <>
+          Tryck på <Keys combo="mod+k" /> för kommandomenyn: sök efter en åtgärd eller ett projekt. Tryck på <Keys combo="?" /> för att se alla
+          kortkommandon och ändra dem.
+        </>
       ) : (
         <>
           Press <Keys combo="mod+k" /> for the command menu: search for any action or project. Press <Keys combo="?" /> to see every keyboard
@@ -164,13 +187,9 @@ const STEPS: Step[] = [
       ),
   },
   {
-    title: "You're set",
-    body: () => (
-      <>
-        Projects save in this browser as you work. Use the share link or a project file to move one to another device. You can replay this
-        tutorial from the command menu.
-      </>
-    ),
+    title: tk("You're set"),
+    body: () =>
+      t("Projects save in this browser as you work. Use the share link or a project file to move one to another device. You can replay this tutorial from the command menu."),
   },
 ];
 
@@ -291,20 +310,18 @@ function TourStep({ index }: { index: number }) {
         ref={card}
         className="tour-card"
         role="dialog"
-        aria-label={`Tutorial: ${step.title}`}
+        aria-label={t("Tutorial: {title}", { title: t(step.title) })}
         style={place ? { left: place.left, top: place.top } : { visibility: "hidden" }}
       >
         <div className="tour-top">
-          <span className="tour-count">
-            {index + 1} of {STEPS.length}
-          </span>
-          <button className="icon-btn small" onClick={endTour} aria-label="Close tutorial" title="Close tutorial">
+          <span className="tour-count">{t("{n} of {total}", { n: index + 1, total: STEPS.length })}</span>
+          <button className="icon-btn small" onClick={endTour} aria-label={t("Close tutorial")} title={t("Close tutorial")}>
             <Icon name="close" />
           </button>
         </div>
-        <h2>{step.title}</h2>
+        <h2>{t(step.title)}</h2>
         <p>{step.body(touch)}</p>
-        {step.tryIt && <div className={`tour-try ${achieved ? "ok" : ""}`}>{achieved ? "Nice, that's it" : step.tryIt}</div>}
+        {step.tryIt && <div className={`tour-try ${achieved ? "ok" : ""}`}>{achieved ? t("Nice, that's it") : t(step.tryIt)}</div>}
         <div className="tour-dots" aria-hidden="true">
           {STEPS.map((_, i) => (
             <span key={i} className={i === index ? "on" : i < index ? "past" : ""} />
@@ -312,12 +329,12 @@ function TourStep({ index }: { index: number }) {
         </div>
         <div className="tour-actions">
           {index === 0 ? (
-            <button className="btn" onClick={endTour}>Skip</button>
+            <button className="btn" onClick={endTour}>{t("Skip")}</button>
           ) : (
-            <button className="btn" onClick={() => setTourStep(index - 1)}>Back</button>
+            <button className="btn" onClick={() => setTourStep(index - 1)}>{t("Back")}</button>
           )}
           <button className="btn primary" onClick={() => (last ? endTour() : setTourStep(index + 1))}>
-            {index === 0 ? "Show me around" : last ? "Start building" : step.tryIt && !achieved ? "Skip this step" : "Next"}
+            {index === 0 ? t("Show me around") : last ? t("Start building") : step.tryIt && !achieved ? t("Skip this step") : t("Next")}
           </button>
         </div>
       </div>

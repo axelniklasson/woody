@@ -2,14 +2,18 @@
 
 A woodworking planner that runs entirely in the browser. Lay out a project in 3D
 from real boards and panels, set angled end cuts, and get a cut list with stock
-layouts and a shopping list. Works on a phone as well as a computer.
+layouts, an assembly plan and a shopping list. Works on a phone as well as a
+computer, in Swedish (the default) and English.
 
 ## What it does
 
 - **Design in 3D.** Add boards (dimensional lumber) and panels (sheet goods), or
   generate a table/workbench or a box/planter from a template. Tap a part to
-  select it, drag to slide it along the floor or lift it; it snaps to the faces
-  of other parts and to a grid. Every size, position and rotation can also be
+  select it, drag to slide it along the floor or lift it. It snaps flush
+  against other parts, level with their edges and centres (a pink line shows
+  what it lined up with), and to a grid. Drag the round handles on a selected
+  part to stretch it until it meets another part. Hold `⌘` / `Ctrl` while
+  dragging to pull out a copy. Every size, position and rotation can also be
   typed exactly.
 - **Angled cuts.** Each end of a board takes a miter (across the width) and a
   bevel (through the thickness), drawn in 3D and listed in the cut list. Length
@@ -19,14 +23,22 @@ layouts and a shopping list. Works on a phone as well as a computer.
   the board lengths you can buy and panels are nested on sheets with straight
   edge-to-edge cuts, both allowing for the blade kerf. Tick parts off as you
   cut them, or print the list.
+- **Assembly plan.** Woody finds where parts touch and writes the build as
+  numbered steps from the floor up, each with a picture, the screws it needs
+  and where to pre-drill. Change how any joint is fixed (screws, angled screws,
+  angle bracket, joist hanger, dowels, glue) and the hardware list follows.
+  Tick steps off, add your own, copy the plan as text or print it.
 - **Shopping.** Pick a store (Bauhaus, Byggmax, Hornbach or Jula) and each
-  material and supply gets a link to that store's search. Pin the product page
-  and price you choose per store and Woody totals the trip and compares stores.
-  Lumber is priced per metre, sheets per sheet, supplies each.
+  material, piece of hardware and supply gets a link to that store's search.
+  Pin the product page and price you choose per store and Woody totals the
+  trip and compares stores. Lumber is priced per metre, sheets per sheet,
+  screws per pack, supplies each.
 - **Command menu and shortcuts.** `⌘K` / `Ctrl+K` opens a searchable menu of
   every action. `?` lists the keyboard shortcuts, and each one can be changed.
 - **Tutorial.** A guided walk-through runs on the first visit and can be
   replayed from the `?` button or the command menu.
+- **Language.** The `SV` / `EN` button in the top bar switches between Swedish
+  and English; the choice is remembered.
 - **Saving.** Projects autosave in the browser. Export and import a project
   file, or copy a share link that carries the whole project in the URL.
 
@@ -41,6 +53,13 @@ shopping view. These retailers have no public price feed a browser can call, so
 prices and product links are entered by hand and saved with the project.
 Product links are only accepted on the store's own domain.
 
+## Adding or changing text
+
+The English text in the code is the key: `t("Add board")`. Swedish lives in
+`src/i18n/sv-*.ts`. `pnpm test` fails if a text in the code has no Swedish, or
+if a Swedish entry is no longer used. A third language is another dictionary
+and an entry in `LANGS` in `src/i18n/index.ts`.
+
 ## Develop
 
 ```bash
@@ -48,7 +67,8 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm test` runs the geometry, packing and sharing tests. `pnpm build` writes a
+`pnpm test` runs the geometry, packing, joint, plan, sharing and translation
+tests. `pnpm build` writes a
 static site to `dist/`.
 
 ## Deploy

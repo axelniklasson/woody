@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { t } from "../i18n";
 import { findOverlaps } from "../lib/collide";
 import { stockLabel } from "../lib/stock";
 import { useProject, useStore } from "../store";
@@ -22,13 +23,13 @@ export function PartsPanel() {
     <div className="panel-section">
       <div className="add-block" data-tour="add">
       <div className="add-row">
-        <select value={chosen} onChange={(e) => setStockId(e.target.value)} aria-label="Stock for the new part">
-          <optgroup label="Lumber">
+        <select value={chosen} onChange={(e) => setStockId(e.target.value)} aria-label={t("Stock for the new part")}>
+          <optgroup label={t("Lumber")}>
             {lumber.map((s) => (
               <option key={s.id} value={s.id}>{stockLabel(s)}</option>
             ))}
           </optgroup>
-          <optgroup label="Sheets">
+          <optgroup label={t("Sheets")}>
             {sheets.map((s) => (
               <option key={s.id} value={s.id}>{stockLabel(s)}</option>
             ))}
@@ -39,19 +40,19 @@ export function PartsPanel() {
           onClick={() => addPart(chosen)}
         >
           <Icon name="plus" />
-          Add
+          {t("Add")}
         </button>
       </div>
       <button className="btn wide" onClick={() => openDialog("templates")}>
-        Start from a template
+        {t("Start from a template")}
       </button>
       </div>
 
       <h3 className="section-title">
-        Parts <span className="count">{project.parts.length}</span>
+        {t("Parts")} <span className="count">{project.parts.length}</span>
       </h3>
       {project.parts.length === 0 ? (
-        <p className="empty">No parts yet. Pick a stock size above and press Add.</p>
+        <p className="empty">{t("No parts yet. Pick a stock size above and press Add.")}</p>
       ) : (
         <ul className="part-list">
           {project.parts.map((part) => {
@@ -65,7 +66,7 @@ export function PartsPanel() {
                   <span className="swatch" style={{ background: stock?.color }} />
                   <span className="part-name">{part.name}</span>
                   {overlaps.has(part.id) && (
-                    <span className="part-flag" title="Overlaps another part">
+                    <span className="part-flag" title={t("Overlaps another part")}>
                       <Icon name="alert" />
                     </span>
                   )}

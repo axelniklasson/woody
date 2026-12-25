@@ -1,4 +1,5 @@
 import type { EndCut, Part, Project, Stock } from "../types";
+import { t } from "../i18n";
 import { packLinear, packSheets, type LinearResult, type SheetResult } from "./pack";
 
 export interface CutGroup {
@@ -46,9 +47,9 @@ function groupKey(p: Part, sheet: boolean): string {
 
 export function describeCut(cut: EndCut): string {
   const bits: string[] = [];
-  if (cut.miter) bits.push(`${Math.abs(cut.miter)}° miter`);
-  if (cut.bevel) bits.push(`${Math.abs(cut.bevel)}° bevel`);
-  return bits.length ? bits.join(" + ") : "Square";
+  if (cut.miter) bits.push(t("{angle}° miter", { angle: Math.abs(cut.miter) }));
+  if (cut.bevel) bits.push(t("{angle}° bevel", { angle: Math.abs(cut.bevel) }));
+  return bits.length ? bits.join(" + ") : t("Square");
 }
 
 export function buildCutList(project: Project): CutList {
@@ -104,7 +105,7 @@ export function buildCutList(project: Project): CutList {
       used = sheets.sheets.reduce((sum, s) => sum + s.usedArea, 0);
       for (const id of sheets.tooBig) {
         const p = parts.find((x) => x.id === id)!;
-        problems.push(`${p.name} (${p.length} × ${p.width}) is larger than a sheet.`);
+        problems.push(t("{name} ({length} × {width}) is larger than a sheet.", { name: p.name, length: p.length, width: p.width }));
       }
     } else {
       linear = packLinear(
@@ -119,7 +120,7 @@ export function buildCutList(project: Project): CutList {
       used = linear.boards.reduce((sum, b) => sum + b.cuts.reduce((s, c) => s + c.length, 0), 0);
       for (const id of linear.tooLong) {
         const p = parts.find((x) => x.id === id)!;
-        problems.push(`${p.name} (${p.length}) is longer than the longest board.`);
+        problems.push(t("{name} ({length}) is longer than the longest board.", { name: p.name, length: p.length }));
       }
     }
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Stock } from "../types";
+import { t } from "../i18n";
 import { useProject, useStore } from "../store";
 import { Icon, NumberField, TextField } from "./ui";
 
@@ -10,28 +11,28 @@ export function StockPanel() {
 
   return (
     <div className="panel-section">
-      <h3 className="section-title first">Workshop settings</h3>
+      <h3 className="section-title first">{t("Workshop settings")}</h3>
       <div className="grid-2">
-        <NumberField label="Blade kerf" value={project.kerf} min={0} max={20} step={0.5} title="Width of the saw cut, lost between parts" onChange={(kerf) => updateProject({ kerf })} />
-        <NumberField label="Snap grid" value={project.grid} min={0} max={500} title="Parts land on this grid when dragged. 0 turns it off." onChange={(grid) => updateProject({ grid })} />
+        <NumberField label={t("Blade kerf")} value={project.kerf} min={0} max={20} step={0.5} title={t("Width of the saw cut, lost between parts")} onChange={(kerf) => updateProject({ kerf })} />
+        <NumberField label={t("Snap grid")} value={project.grid} min={0} max={500} title={t("Parts land on this grid when dragged. 0 turns it off.")} onChange={(grid) => updateProject({ grid })} />
       </div>
 
-      <h3 className="section-title">Lumber</h3>
+      <h3 className="section-title">{t("Lumber")}</h3>
       {project.stock.filter((s) => s.kind === "lumber").map((s) => (
         <StockRow key={s.id} stock={s} />
       ))}
       <button className="btn wide" onClick={() => addStock("lumber")}>
         <Icon name="plus" />
-        Add lumber size
+        {t("Add lumber size")}
       </button>
 
-      <h3 className="section-title">Sheets</h3>
+      <h3 className="section-title">{t("Sheets")}</h3>
       {project.stock.filter((s) => s.kind === "sheet").map((s) => (
         <StockRow key={s.id} stock={s} />
       ))}
       <button className="btn wide" onClick={() => addStock("sheet")}>
         <Icon name="plus" />
-        Add sheet size
+        {t("Add sheet size")}
       </button>
     </div>
   );
@@ -49,7 +50,7 @@ function StockRow({ stock }: { stock: Stock }) {
   const commitLengths = (text: string) => {
     const parsed = text
       .split(/[,;\s]+/)
-      .map((t) => Number(t))
+      .map((piece) => Number(piece))
       .filter((n) => Number.isFinite(n) && n > 0);
     if (parsed.length) updateStock(stock.id, { lengths: [...new Set(parsed)].sort((a, b) => a - b) });
   };
@@ -61,21 +62,21 @@ function StockRow({ stock }: { stock: Stock }) {
         <span className="part-name">{stock.name}</span>
         <span className="part-size">
           {sheet ? `${stock.thickness} · ${stock.width} × ${stock.lengths[0] ?? 0}` : `${stock.thickness} × ${stock.width}`}
-          {used > 0 && ` · ${used} used`}
+          {used > 0 && ` · ${t("{n} used", { n: used })}`}
         </span>
       </button>
       {open && (
         <div className="stock-body">
-          <TextField label="Name" value={stock.name} onChange={(name) => updateStock(stock.id, { name })} />
+          <TextField label={t("Name")} value={stock.name} onChange={(name) => updateStock(stock.id, { name })} />
           <div className="grid-2">
-            <NumberField label="Thickness" value={stock.thickness} min={1} onChange={(thickness) => updateStock(stock.id, { thickness })} />
-            <NumberField label={sheet ? "Sheet width" : "Width"} value={stock.width} min={1} onChange={(width) => updateStock(stock.id, { width })} />
+            <NumberField label={t("Thickness")} value={stock.thickness} min={1} onChange={(thickness) => updateStock(stock.id, { thickness })} />
+            <NumberField label={sheet ? t("Sheet width") : t("Width")} value={stock.width} min={1} onChange={(width) => updateStock(stock.id, { width })} />
           </div>
           {sheet ? (
-            <NumberField label="Sheet length" value={stock.lengths[0] ?? 2440} min={1} onChange={(length) => updateStock(stock.id, { lengths: [length] })} />
+            <NumberField label={t("Sheet length")} value={stock.lengths[0] ?? 2440} min={1} onChange={(length) => updateStock(stock.id, { lengths: [length] })} />
           ) : (
-            <label className="field" title="The lengths the yard sells, separated by commas">
-              <span className="field-label">Lengths sold</span>
+            <label className="field" title={t("The lengths the yard sells, separated by commas")}>
+              <span className="field-label">{t("Lengths sold")}</span>
               <span className="field-input">
                 <input
                   type="text"
@@ -94,16 +95,16 @@ function StockRow({ stock }: { stock: Stock }) {
           <div className="stock-foot">
             <label className="color-pick">
               <input type="color" value={stock.color} onChange={(e) => updateStock(stock.id, { color: e.target.value })} />
-              Colour
+              {t("Colour")}
             </label>
             <button
               className="btn danger"
               disabled={used > 0 || only}
-              title={used > 0 ? "Parts are still cut from this stock" : undefined}
+              title={used > 0 ? t("Parts are still cut from this stock") : undefined}
               onClick={() => removeStock(stock.id)}
             >
               <Icon name="trash" />
-              Remove
+              {t("Remove")}
             </button>
           </div>
         </div>

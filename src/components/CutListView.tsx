@@ -1,6 +1,7 @@
 import { useMemo, type CSSProperties } from "react";
 import type { Project } from "../types";
 import { buildCutList, describeCut, type CutGroup, type StockSection } from "../lib/cutlist";
+import { t } from "../i18n";
 import { useProject, useStore } from "../store";
 import { fmt, Icon } from "./ui";
 
@@ -13,9 +14,9 @@ export function CutListView() {
     return (
       <div className="cutlist" data-tour="page">
         <div className="cutlist-empty">
-          <strong>No parts to cut yet</strong>
-          <span>Add boards in the design view and the cut list builds itself.</span>
-          <button className="btn primary" onClick={() => setView("design")}>Go to design</button>
+          <strong>{t("No parts to cut yet")}</strong>
+          <span>{t("Add boards in the design view and the cut list builds itself.")}</span>
+          <button className="btn primary" onClick={() => setView("design")}>{t("Go to design")}</button>
         </div>
       </div>
     );
@@ -29,31 +30,33 @@ export function CutListView() {
         <div>
           <h1>{project.name}</h1>
           <p className="muted">
-            {list.totalParts} parts · {fmt(project.kerf)} mm kerf · all sizes in mm
+            {list.totalParts === 1
+              ? t("1 part · {kerf} mm kerf · all sizes in mm", { kerf: fmt(project.kerf) })
+              : t("{n} parts · {kerf} mm kerf · all sizes in mm", { n: list.totalParts, kerf: fmt(project.kerf) })}
           </p>
         </div>
         <button className="btn no-print" onClick={() => window.print()}>
           <Icon name="print" />
-          Print
+          {t("Print")}
         </button>
       </header>
 
-      <div className="progress no-print" role="progressbar" aria-valuemin={0} aria-valuemax={list.totalParts} aria-valuenow={list.doneParts} aria-label="Parts cut">
+      <div className="progress no-print" role="progressbar" aria-valuemin={0} aria-valuemax={list.totalParts} aria-valuenow={list.doneParts} aria-label={t("Parts cut")}>
         <div className="progress-bar" style={{ width: `${percent}%` }} />
         <span>
-          {list.doneParts} of {list.totalParts} cut
+          {t("{done} of {total} cut", { done: list.doneParts, total: list.totalParts })}
         </span>
       </div>
 
       <section className="card">
-        <h2>Shopping list</h2>
+        <h2>{t("Shopping list")}</h2>
         <div className="table-scroll">
         <table className="table shopping">
           <thead>
             <tr>
-              <th>Material</th>
-              <th className="num">Buy</th>
-              <th className="num">Used</th>
+              <th>{t("Material")}</th>
+              <th className="num">{t("Buy")}</th>
+              <th className="num">{t("Used")}</th>
             </tr>
           </thead>
           <tbody>
@@ -62,7 +65,7 @@ export function CutListView() {
                 <td>
                   <span className="swatch" style={{ background: s.stock.color }} />
                   {s.stock.name}
-                  <span className="muted"> {s.stock.kind === "sheet" ? `${fmt(s.stock.thickness)} mm sheet` : "lumber"}</span>
+                  <span className="muted"> {s.stock.kind === "sheet" ? t("{thickness} mm sheet", { thickness: fmt(s.stock.thickness) }) : t("lumber")}</span>
                 </td>
                 <td className="num">
                   {s.buy.length === 0
@@ -94,7 +97,7 @@ function Section({ section, project, labels }: { section: StockSection; project:
       <h2>
         <span className="swatch" style={{ background: stock.color }} />
         {stock.name}
-        <span className="muted"> {sheet ? `${fmt(stock.thickness)} mm sheet` : `${fmt(stock.thickness)} × ${fmt(stock.width)} lumber`}</span>
+        <span className="muted"> {sheet ? t("{thickness} mm sheet", { thickness: fmt(stock.thickness) }) : t("{thickness} × {width} lumber", { thickness: fmt(stock.thickness), width: fmt(stock.width) })}</span>
       </h2>
       {section.problems.map((p) => (
         <p key={p} className="note danger">
@@ -105,13 +108,13 @@ function Section({ section, project, labels }: { section: StockSection; project:
         <table className="table">
           <thead>
             <tr>
-              <th className="tight">Cut</th>
+              <th className="tight">{t("Cut")}</th>
               <th className="tight"></th>
-              <th>Part</th>
-              <th className="num">Qty</th>
-              <th className="num">Length</th>
-              {sheet && <th className="num">Width</th>}
-              <th>End cuts</th>
+              <th>{t("Part")}</th>
+              <th className="num">{t("Qty")}</th>
+              <th className="num">{t("Length")}</th>
+              {sheet && <th className="num">{t("Width")}</th>}
+              <th>{t("End cuts")}</th>
             </tr>
           </thead>
           <tbody>
@@ -122,12 +125,12 @@ function Section({ section, project, labels }: { section: StockSection; project:
         </table>
       </div>
 
-      <h3>Layout</h3>
+      <h3>{t("Layout")}</h3>
       {section.linear?.boards.map((board, i) => (
         <div className="board" key={i}>
           <div className="board-meta">
-            Board {i + 1} · {fmt(board.stockLength)}
-            <span className="muted"> · {fmt(board.offcut)} left</span>
+            {t("Board {n} · {length}", { n: i + 1, length: fmt(board.stockLength) })}
+            <span className="muted"> · {t("{length} left", { length: fmt(board.offcut) })}</span>
           </div>
           <div className="board-bar">
             {board.cuts.map((cut) => (
@@ -144,8 +147,8 @@ function Section({ section, project, labels }: { section: StockSection; project:
         return (
           <div className="board" key={i}>
             <div className="board-meta">
-              Sheet {i + 1} · {fmt(stock.width)} × {fmt(sheetLength)}
-              <span className="muted"> · {Math.round((s.usedArea / (sheetLength * stock.width)) * 100)}% used · grain →</span>
+              {t("Sheet {n} · {width} × {length}", { n: i + 1, width: fmt(stock.width), length: fmt(sheetLength) })}
+              <span className="muted"> · {t("{percent}% used · grain →", { percent: Math.round((s.usedArea / (sheetLength * stock.width)) * 100) })}</span>
             </div>
             <div className="sheet" style={{ aspectRatio: `${sheetLength} / ${stock.width}` }}>
               {s.placements.map((p) => (
@@ -176,7 +179,8 @@ function Section({ section, project, labels }: { section: StockSection; project:
 function describeEnds(group: CutGroup): string {
   const start = describeCut(group.startCut);
   const end = describeCut(group.endCut);
-  if (start === end) return start === "Square" ? start : `${start}, both ends`;
+  const square = !group.startCut.miter && !group.startCut.bevel;
+  if (start === end) return square ? start : t("{cut}, both ends", { cut: start });
   return `${start} / ${end}`;
 }
 
@@ -194,7 +198,7 @@ function GroupRow({ group, sheet }: { group: CutGroup; sheet: boolean }) {
               key={p.id}
               type="checkbox"
               checked={p.done}
-              aria-label={`${p.name} ${i + 1} of ${group.parts.length} cut`}
+              aria-label={t("{name} {n} of {total} cut", { name: p.name, n: i + 1, total: group.parts.length })}
               onChange={(e) => toggleDone([p.id], e.target.checked)}
             />
           ))}

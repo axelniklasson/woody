@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { t } from "../i18n";
 import { copyShareLink, downloadProject } from "../lib/actions";
 import { sanitizeProject } from "../lib/stock";
 import { useStore } from "../store";
@@ -24,15 +25,15 @@ export function ProjectsDialog() {
       const project = sanitizeProject(JSON.parse(await file.text()));
       if (!project) throw new Error("not a project");
       importProject(project);
-      notify(`Imported “${project.name}”`);
+      notify(t("Imported “{name}”", { name: project.name }));
       onClose();
     } catch {
-      notify("That file is not a Woody project");
+      notify(t("That file is not a Woody project"));
     }
   };
 
   return (
-    <Modal title="Projects" onClose={onClose}>
+    <Modal title={t("Projects")} onClose={onClose}>
       <ul className="project-list">
         {sorted.map((p) => (
           <li key={p.id} className={p.id === currentId ? "on" : ""}>
@@ -45,18 +46,18 @@ export function ProjectsDialog() {
             >
               <strong>{p.name}</strong>
               <span className="muted">
-                {p.parts.length} parts · {new Date(p.updatedAt).toLocaleDateString()}
+                {p.parts.length === 1 ? t("1 part") : t("{n} parts", { n: p.parts.length })} · {new Date(p.updatedAt).toLocaleDateString()}
               </span>
             </button>
             {confirming === p.id ? (
               <>
                 <button className="btn danger" onClick={() => { deleteProject(p.id); setConfirming(null); }}>
-                  Delete
+                  {t("Delete")}
                 </button>
-                <button className="btn" onClick={() => setConfirming(null)}>Keep</button>
+                <button className="btn" onClick={() => setConfirming(null)}>{t("Keep")}</button>
               </>
             ) : (
-              <button className="icon-btn" aria-label={`Delete ${p.name}`} onClick={() => setConfirming(p.id)}>
+              <button className="icon-btn" aria-label={t("Delete {name}", { name: p.name })} onClick={() => setConfirming(p.id)}>
                 <Icon name="trash" />
               </button>
             )}
@@ -66,13 +67,13 @@ export function ProjectsDialog() {
       <footer className="modal-foot spread">
         <button className="btn primary" onClick={() => { newProject(); onClose(); }}>
           <Icon name="plus" />
-          New project
+          {t("New project")}
         </button>
-        <button className="btn" onClick={() => fileInput.current?.click()}>Import file</button>
-        <button className="btn" onClick={() => downloadProject(projects[currentId])}>Export current</button>
+        <button className="btn" onClick={() => fileInput.current?.click()}>{t("Import file")}</button>
+        <button className="btn" onClick={() => downloadProject(projects[currentId])}>{t("Export current")}</button>
         <button className="btn" onClick={() => void copyShareLink(projects[currentId], notify)}>
           <Icon name="share" />
-          Copy share link
+          {t("Copy share link")}
         </button>
         <input
           ref={fileInput}
