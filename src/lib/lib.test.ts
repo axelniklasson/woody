@@ -445,16 +445,33 @@ describe("assembly plan", () => {
     const project = bench();
     const onRail = findJoints(project.parts).find((j) => j.kind === "face" && j.long === 1350)!;
     // Six screws were suggested for this joint; three placed ones take their place.
-    project.joints = { [onRail.key]: { fastener: "screws", spots: [0, 1, 3] } };
+    project.joints = { [onRail.key]: { fastener: "screws", screws: [0, 1, 3] } };
     expect(hardware(project)["screw:4x45"]).toBe(23);
-    project.joints = { [onRail.key]: { fastener: "nails", spots: [0, 1, 3] } };
+    project.joints = { [onRail.key]: { fastener: "nails", nails: [0, 1, 3] } };
     expect(hardware(project)).toMatchObject({ "screw:4x45": 20, "nail:2x50": 3 });
     const made = planOf(project).steps.flatMap((step) => step.joints).find((j) => j.joint.key === onRail.key)!;
     expect(made.text).toBe("Drive 3 × wire nail 50 × 2 through D Top into A Apron, long. Put them where the drawing shows.");
     // A leg 95 deep is more than a nail holds, so nails placed there count for nothing.
     const deep = findJoints(project.parts).find((j) => j.throughDepth === 95)!;
-    project.joints = { [deep.key]: { fastener: "nails", spots: [0] } };
+    project.joints = { [deep.key]: { fastener: "nails", nails: [0] } };
     expect(hardware(project)).toEqual({ "screw:4x45": 26, "screw:5x70": 16, "screw:5x90": 16 });
+  });
+
+  it("mixes screws and nails on one joint, each spot keeping its kind", () => {
+    const project = bench();
+    const onRail = findJoints(project.parts).find((j) => j.kind === "face" && j.long === 1350)!;
+    project.joints = { [onRail.key]: { fastener: "screws", screws: [1, 2], nails: [0, 3, 4] } };
+    expect(hardware(project)).toMatchObject({ "screw:4x45": 22, "nail:2x50": 3 });
+    const made = planOf(project).steps.flatMap((step) => step.joints).find((j) => j.joint.key === onRail.key)!;
+    expect([made.mixed, made.qty, made.placed]).toEqual([true, 5, { screws: [1, 2], nails: [0, 3, 4] }]);
+    expect(made.text).toBe(
+      "Drive 2 × wood screw 4 × 45 and 3 × wire nail 50 × 2 through D Top into A Apron, long. Pre-drill D Top for the screws so it does not split. Put them where the drawing shows.",
+    );
+    // Where the wood is too thick for a nail, only the screws on that joint count.
+    const deep = findJoints(project.parts).find((j) => j.throughDepth === 95)!;
+    project.joints = { [deep.key]: { fastener: "screws", screws: [0], nails: [1, 2] } };
+    const thick = planOf(project).steps.flatMap((step) => step.joints).find((j) => j.joint.key === deep.key)!;
+    expect([thick.mixed, thick.qty, thick.fastener]).toEqual([false, 1, "screws"]);
   });
 
   it("keeps joint choices through a share link, minus anything stale", () => {
@@ -467,11 +484,14 @@ describe("assembly plan", () => {
     raw.products = { "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } }, "hw:<script>": { byggmax: { url: "", price: 1 } } };
     const back = sanitizeProject(raw)!;
     expect(back.joints).toEqual({ [joint.key]: { fastener: "bracket", qty: 2 } });
-    // Placed spots survive on screws and nails only, tidied up.
-    raw.joints = { [joint.key]: { fastener: "nails", spots: [3, 0, 3, 9, "1"] } };
-    expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "nails", spots: [0, 3] } });
-    raw.joints = { [joint.key]: { fastener: "glue", spots: [0] } };
+    // Placed screws and nails survive, tidied up: each slot once, a screw before a nail in the same one.
+    raw.joints = { [joint.key]: { fastener: "nails", screws: [3, 0, 3, 9, "1"], nails: [3, 4, 2] } };
+    expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "screws", screws: [0, 3], nails: [2, 4] } });
+    raw.joints = { [joint.key]: { fastener: "glue", screws: [0] } };
     expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "glue" } });
+    // A project saved when a joint was all one kind kept its slots as `spots`.
+    raw.joints = { [joint.key]: { fastener: "nails", spots: [3, 0] } };
+    expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "nails", nails: [0, 3] } });
     expect(back.planDone).toEqual({ [`part:${joint.a}`]: true, "prep:hardware": true });
     expect(back.planNotes.map((n) => [n.text, n.done])).toEqual([["Oil", false]]);
     expect(back.products).toEqual({ "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } } });

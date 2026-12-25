@@ -225,6 +225,9 @@ function Step({ step, project, labels, image }: { step: PlanStep; project: Proje
   );
 }
 
+/** Stands in the fastener picker for a joint that holds both screws and nails. */
+const MIXED = "mixed";
+
 function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, string> }) {
   const setJoint = useStore((s) => s.setJoint);
   const unit = FASTENER_UNIT[joint.fastener];
@@ -236,8 +239,10 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
     setJoint(joint.joint.key, { fastener: joint.fastener, ...(n === joint.suggestedQty ? {} : { qty: n }) });
   };
   // Screws and nails put in by hand in the drawing are counted from there, and swap for each other in place.
-  const placed = joint.placed.length > 0;
-  const pick = (fastener: FastenerId) => setJoint(joint.joint.key, { fastener, ...(placed && isPlaceable(fastener) ? { spots: joint.placed } : {}) });
+  const slots = [...joint.placed.screws, ...joint.placed.nails].sort();
+  const placed = slots.length > 0;
+  // Picking screws or nails here makes every placed one that kind; anything else takes them out.
+  const pick = (fastener: FastenerId) => setJoint(joint.joint.key, { fastener, ...(placed && isPlaceable(fastener) ? { [fastener]: slots } : {}) });
 
   return (
     <div className="plan-joint">
@@ -257,7 +262,8 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
         <label className="field">
           <span className="field-label">{t("Fixed with")}</span>
           <span className="field-input">
-            <select value={joint.fastener} onChange={(e) => pick(e.target.value as FastenerId)}>
+            <select value={joint.mixed ? MIXED : joint.fastener} onChange={(e) => e.target.value !== MIXED && pick(e.target.value as FastenerId)}>
+              {joint.mixed && <option value={MIXED}>{t("Screws and nails")}</option>}
               {joint.options.map((id) => (
                 <option key={id} value={id}>
                   {t(FASTENER_LABEL[id])}
@@ -274,7 +280,7 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
                 type="text"
                 inputMode="numeric"
                 value={draft ?? String(joint.qty)}
-                aria-label={t("Number of {unit}", { unit: t(unit) })}
+                aria-label={t("Number of {unit}", { unit: joint.mixed ? t("screws and nails") : t(unit) })}
                 disabled={placed}
                 title={placed ? t("Counted from the ones placed in the drawing") : undefined}
                 onFocus={(e) => e.currentTarget.select()}

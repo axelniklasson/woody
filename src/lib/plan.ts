@@ -120,10 +120,19 @@ export function headDiameter(joint: Joint, fastener: Placeable): number {
   return fastener === "screws" ? screwGauge(straightLength(joint), joint.short) * 2 : nailSize(joint)[1] * 2.3;
 }
 
-/** The slots of the joint that hold a fastener: the ones the user picked that the joint still has room for. */
-export function placedSpots(joint: Joint, saved: JointChoice | undefined): number[] {
-  if (!saved || !isPlaceable(saved.fastener) || !fastenerOptions(joint).includes(saved.fastener)) return [];
-  return (saved.spots ?? []).filter((slot) => joint.spots[slot]);
+/** The slots of a joint that hold a screw, and the ones that hold a nail. */
+export interface Placed {
+  screws: number[];
+  nails: number[];
+}
+
+/** What the user put where on a joint, less what the joint has no room for or cannot take. */
+export function placedSpots(joint: Joint, saved: JointChoice | undefined): Placed {
+  if (!saved || !isPlaceable(saved.fastener)) return { screws: [], nails: [] };
+  const options = fastenerOptions(joint);
+  const kept = (kind: Placeable) => (options.includes(kind) ? (saved[kind] ?? []).filter((slot) => joint.spots[slot]) : []);
+  const screws = kept("screws");
+  return { screws, nails: kept("nails").filter((slot) => !screws.includes(slot)) };
 }
 
 export function fastenerOptions(joint: Joint): FastenerId[] {
@@ -260,6 +269,22 @@ function fixing(
   }
 }
 
+/** A joint the user put both screws and nails in. */
+function mixedFixing(joint: Joint, screws: number, nails: number, a: Part, b: Part, nameOf: (part: Part) => string, isPanel: (part: Part) => boolean): Fixing {
+  const screwItem = screw(straightLength(joint), joint.short);
+  const nailItem = nail(joint);
+  const through = nameOf(joint.through === a.id ? a : b);
+  const into = nameOf(joint.through === a.id ? b : a);
+  const words = { screws, screw: screwItem.name.toLowerCase(), nails, nail: nailItem.name.toLowerCase(), through, into };
+  const text =
+    joint.kind !== "butt"
+      ? t("Drive {screws} × {screw} and {nails} × {nail} through {through} into {into}. Pre-drill {through} for the screws so it does not split.", words)
+      : isPanel(a)
+        ? t("Drive {screws} × {screw} and {nails} × {nail} through {through} into the edge of {into}. Pre-drill {through} for the screws so it does not split.", words)
+        : t("Drive {screws} × {screw} and {nails} × {nail} through {through} into the end of {into}. Pre-drill {through} for the screws so it does not split.", words);
+  return { hardware: [{ ...screwItem, qty: screws }, { ...nailItem, qty: nails }], text };
+}
+
 export interface PlanJoint {
   joint: Joint;
   /** The part already in place that this joint fixes the new part to. */
@@ -270,8 +295,10 @@ export interface PlanJoint {
   suggestedQty: number;
   /** True when the user picked the fastener or the number. */
   custom: boolean;
-  /** The slots the user put a screw or nail in, in the drawing; then `qty` is how many there are. */
-  placed: number[];
+  /** The slots the user put a screw or a nail in, in the drawing; then `qty` is how many there are in all. */
+  placed: Placed;
+  /** Both screws and nails were placed on this joint. */
+  mixed: boolean;
   hardware: HardwareNeed[];
   text: string;
 }
@@ -297,14 +324,19 @@ export interface Plan {
 function resolve(
   joint: Joint,
   saved: JointChoice | undefined,
-): { fastener: FastenerId; qty: number; suggested: number; custom: boolean; placed: number[] } {
+): { fastener: FastenerId; qty: number; suggested: number; custom: boolean; placed: Placed } {
+  const placed = placedSpots(joint, saved);
+  const count = placed.screws.length + placed.nails.length;
+  if (count > 0) {
+    const kind = placed.screws.length ? "screws" : "nails";
+    return { fastener: kind, qty: count, suggested: suggestedQty(joint, kind), custom: true, placed };
+  }
   const options = fastenerOptions(joint);
   const picked = saved && options.includes(saved.fastener) ? saved.fastener : null;
   const fastener = picked ?? suggestedFastener(joint);
   const suggested = suggestedQty(joint, fastener);
   const ownQty = picked && typeof saved?.qty === "number" && saved.qty >= 1 && suggested > 0 ? Math.round(saved.qty) : null;
-  const placed = placedSpots(joint, saved);
-  return { fastener, qty: placed.length || (ownQty ?? suggested), suggested, custom: picked !== null, placed };
+  return { fastener, qty: ownQty ?? suggested, suggested, custom: picked !== null, placed };
 }
 
 const HARDWARE_ORDER = ["screw", "nail", "anchor", "bracket", "hanger", "dowel", "glue"];
@@ -367,7 +399,11 @@ export function buildPlan(project: Project, labels: Map<string, string>): Plan {
       .map((joint) => {
         const other = byId.get(joint.a === part.id ? joint.b : joint.a)!;
         const choice = resolve(joint, project.joints[joint.key]);
-        const made = fixing(joint, choice.fastener, choice.qty, byId.get(joint.a)!, byId.get(joint.b)!, nameOf, isPanel);
+        const { screws, nails } = choice.placed;
+        const mixed = screws.length > 0 && nails.length > 0;
+        const [a, b] = [byId.get(joint.a)!, byId.get(joint.b)!];
+        const made = mixed ? mixedFixing(joint, screws.length, nails.length, a, b, nameOf, isPanel) : fixing(joint, choice.fastener, choice.qty, a, b, nameOf, isPanel);
+        const placedCount = screws.length + nails.length;
         hardware.push(...made.hardware);
         return {
           joint,
@@ -378,9 +414,10 @@ export function buildPlan(project: Project, labels: Map<string, string>): Plan {
           suggestedQty: choice.suggested,
           custom: choice.custom,
           placed: choice.placed,
+          mixed,
           hardware: made.hardware,
           // Says where they go when the user chose the spots, so the count does not read as a guess.
-          text: choice.placed.length === 0 ? made.text : `${made.text} ${choice.placed.length === 1 ? t("Put it where the drawing shows.") : t("Put them where the drawing shows.")}`,
+          text: placedCount === 0 ? made.text : `${made.text} ${placedCount === 1 ? t("Put it where the drawing shows.") : t("Put them where the drawing shows.")}`,
         };
       });
     steps.push({ key: `part:${part.id}`, number: steps.length + 1, part, joints: stepJoints, placed: [...placed], loose: false });

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { JointChoice, Layer, Part, PlanNote, ProductLink, Project, Stock, Supply } from "./types";
 import { partBounds, projectBounds } from "./lib/geometry";
-import { customLumber, emptyProject, makePart, newId } from "./lib/stock";
+import { customLumber, emptyProject, makePart, newId, placedFasteners } from "./lib/stock";
 import { DEFAULT_LANG, getLang, LANGS, setLang as applyLang, t, type Lang } from "./i18n";
 import type { SnapGuide } from "./lib/snap";
 import { cleanProductUrl, DEFAULT_STORE, storeById, STORES } from "./lib/stores";
@@ -175,7 +175,13 @@ function upgradeProject(p: Project): Project {
     supplies: p.supplies ?? [],
     storeId: STORES.some((s) => s.id === p.storeId) ? p.storeId : DEFAULT_STORE,
     products: p.products ?? {},
-    joints: p.joints ?? {},
+    // Joints saved when a joint was all screws or all nails kept their slots under another name.
+    joints: Object.fromEntries(
+      Object.entries(p.joints ?? {}).map(([key, choice]) => {
+        const { spots: _spots, screws: _screws, nails: _nails, ...rest } = choice as JointChoice & { spots?: number[] };
+        return [key, { ...rest, ...placedFasteners(choice) }];
+      }),
+    ),
     planDone: p.planDone ?? {},
     planNotes: p.planNotes ?? [],
   };
@@ -250,13 +256,19 @@ export const useStore = create<State>()(
           const kind = get().fastenWith;
           mutate((p) => {
             const { [key]: old, ...rest } = p.joints;
-            const had = old && (old.fastener === "screws" || old.fastener === "nails") ? (old.spots ?? []) : [];
-            const spots = had.includes(slot) ? had.filter((s) => s !== slot) : [...had, slot].sort();
+            const had = old ? placedFasteners(old) : {};
+            const now = { screws: had.screws ?? [], nails: had.nails ?? [] };
+            if (now.screws.includes(slot) || now.nails.includes(slot)) {
+              now.screws = now.screws.filter((s) => s !== slot);
+              now.nails = now.nails.filter((s) => s !== slot);
+            } else {
+              // A spot keeps the kind it was given: a joint can hold both screws and nails.
+              now[kind] = [...now[kind], slot].sort();
+            }
+            const placed = placedFasteners({ fastener: now.screws.length ? "screws" : "nails", ...now });
             // Taking out the last one hands the joint back to Woody's suggestion.
-            if (spots.length === 0) return { ...p, joints: rest };
-            // Adding one makes the whole joint screws, or nails: it is one or the other.
-            const fastener = had.includes(slot) && old ? old.fastener : kind;
-            return { ...p, joints: { ...rest, [key]: { fastener, spots } } };
+            if (!placed.fastener) return { ...p, joints: rest };
+            return { ...p, joints: { ...rest, [key]: placed as JointChoice } };
           });
         },
         toggleDims: () => set({ showDims: !get().showDims }),

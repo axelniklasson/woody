@@ -112,6 +112,23 @@ export function emptyProject(name: string): Project {
   };
 }
 
+const slots = (list: unknown): number[] =>
+  Array.isArray(list) ? [...new Set(list.filter((slot): slot is number => Number.isInteger(slot) && slot >= 0 && slot <= 4))].sort() : [];
+
+/**
+ * The screws and nails placed on a joint, tidied: each slot once, a screw winning over a
+ * nail in the same slot, and `fastener` in step with what is there. Reads the first shape
+ * too, where a joint was all screws or all nails and its slots were kept in `spots`.
+ */
+export function placedFasteners(choice: Partial<JointChoice> & { spots?: unknown }): Pick<JointChoice, "screws" | "nails"> & Partial<Pick<JointChoice, "fastener">> {
+  if (choice.fastener !== "screws" && choice.fastener !== "nails") return {};
+  const old = slots(choice.spots);
+  const screws = [...new Set([...slots(choice.screws), ...(choice.fastener === "screws" ? old : [])])].sort();
+  const nails = [...new Set([...slots(choice.nails), ...(choice.fastener === "nails" ? old : [])])].filter((slot) => !screws.includes(slot)).sort();
+  if (screws.length + nails.length === 0) return {};
+  return { fastener: screws.length ? "screws" : "nails", ...(screws.length ? { screws } : {}), ...(nails.length ? { nails } : {}) };
+}
+
 const FASTENERS: FastenerId[] = ["screws", "nails", "angled", "bracket", "hanger", "dowels", "glue", "none"];
 
 /** Accepts anything shaped roughly like a project and fills in what is missing. */
@@ -205,9 +222,7 @@ export function sanitizeProject(raw: unknown): Project | null {
     const c = choice as Partial<JointChoice> | null;
     if (!c || !key.split("|").every((id) => partIds.has(id)) || !FASTENERS.includes(c.fastener as FastenerId)) continue;
     const qty = typeof c.qty === "number" && Number.isFinite(c.qty) && c.qty >= 1 ? Math.min(999, Math.round(c.qty)) : null;
-    const spots = Array.isArray(c.spots) ? [...new Set(c.spots.filter((slot) => Number.isInteger(slot) && slot >= 0 && slot <= 4))].sort() : [];
-    const placeable = c.fastener === "screws" || c.fastener === "nails";
-    joints[key] = { fastener: c.fastener as FastenerId, ...(qty ? { qty } : {}), ...(placeable && spots.length ? { spots } : {}) };
+    joints[key] = { fastener: c.fastener as FastenerId, ...(qty ? { qty } : {}), ...placedFasteners(c) };
   }
   const planDone: Project["planDone"] = {};
   for (const [key, done] of Object.entries(r.planDone && typeof r.planDone === "object" ? r.planDone : {})) {

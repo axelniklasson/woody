@@ -208,18 +208,17 @@ function variantOf(id: string): number {
  * nothing is selected.
  */
 function fastenerMarks(parts: Part[], choices: Project["joints"], tool: Placeable | null, chosen: string[]): FastenerMark[] {
-  if (!tool && !Object.values(choices).some((choice) => choice.spots?.length)) return [];
+  if (!tool && !Object.values(choices).some((choice) => choice.screws?.length || choice.nails?.length)) return [];
   const marks: FastenerMark[] = [];
   for (const joint of findJoints(parts)) {
     const choice = choices[joint.key];
     const placed = placedSpots(joint, choice);
-    const kind = placed.length ? (choice.fastener as Placeable) : null;
-    const head = kind ? headDiameter(joint, kind) : 0;
+    const heads = { screws: placed.screws.length ? headDiameter(joint, "screws") : 0, nails: placed.nails.length ? headDiameter(joint, "nails") : 0 };
     const free = tool !== null && fastenerOptions(joint).includes(tool) && (chosen.length === 0 || chosen.includes(joint.a) || chosen.includes(joint.b));
     joint.spots.forEach((at, slot) => {
       const id = `${joint.key}:${slot}`;
-      const state = kind && placed.includes(slot) ? kind : free ? "open" : null;
-      if (at && state) marks.push({ id, jointKey: joint.key, slot, at, drive: joint.drive, state, head: state === "open" ? 0 : head, variant: variantOf(id) });
+      const state = placed.screws.includes(slot) ? "screws" : placed.nails.includes(slot) ? "nails" : free ? "open" : null;
+      if (at && state) marks.push({ id, jointKey: joint.key, slot, at, drive: joint.drive, state, head: state === "open" ? 0 : heads[state], variant: variantOf(id) });
     });
   }
   return marks;

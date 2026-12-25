@@ -93,10 +93,12 @@ export interface JointChoice {
   /** How many screws, brackets, hangers or dowels; unset means the suggested number. */
   qty?: number;
   /**
-   * Screws and nails only: the slots of the joint (see `Joint.spots`) the user put one in.
-   * When set, it is also how many there are.
+   * The slots of the joint (see `Joint.spots`) the user put a screw in, and the ones with a
+   * nail. A joint can hold both. When either is set, they are also how many there are, and
+   * `fastener` is "screws" if there is a screw, else "nails".
    */
-  spots?: number[];
+  screws?: number[];
+  nails?: number[];
 }
 
 /** A to-do the user added to the assembly plan, e.g. "Sand and oil". */
