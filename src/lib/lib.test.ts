@@ -429,6 +429,18 @@ describe("assembly plan", () => {
     expect(new Set(joint.spots.filter(Boolean).map((spot) => spot![2])).size).toBe(1);
   });
 
+  it("drives from above when two boards are as thick as each other", () => {
+    const lower = board({ length: 200, position: [0, 22.5, 0] });
+    const upper = board({ length: 200, position: [0, 67.5, 0] });
+    for (const parts of [[lower, upper], [upper, lower]]) {
+      const [joint] = findJoints(parts);
+      expect(joint.through).toBe(upper.id);
+      expect(joint.drive).toEqual([0, -1, 0]);
+      // The heads end up on top of the upper board.
+      expect(joint.spots.every((spot) => spot![1] === 90)).toBe(true);
+    }
+  });
+
   it("counts the screws and nails placed on a joint, and sizes nails to the wood", () => {
     const project = bench();
     const onRail = findJoints(project.parts).find((j) => j.kind === "face" && j.long === 1350)!;

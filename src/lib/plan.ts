@@ -46,9 +46,13 @@ const size = (a: number, b: number) => `${a} × ${b}`;
 const swedish = (n: number) => String(n).replace(".", ",");
 
 /** `grip` is the narrowest wood the screw bites into; a fat screw splits a thin edge. */
-function screw(length: number, grip = Infinity): Omit<HardwareNeed, "qty"> {
+function screwGauge(length: number, grip = Infinity): number {
   const byLength = length <= 20 ? 3.5 : length <= 45 ? 4 : length <= 60 ? 4.5 : length <= 100 ? 5 : 6;
-  const d = Math.min(byLength, grip < 16 ? 3.5 : grip < 30 ? 4 : 6);
+  return Math.min(byLength, grip < 16 ? 3.5 : grip < 30 ? 4 : 6);
+}
+
+function screw(length: number, grip = Infinity): Omit<HardwareNeed, "qty"> {
+  const d = screwGauge(length, grip);
   return { key: `screw:${d}x${length}`, name: t("Wood screw {size}", { size: size(d, length) }), search: `träskruv ${swedish(d)}x${length}` };
 }
 
@@ -81,9 +85,13 @@ const NAIL_REACH = 2.5;
 const THICKEST_NAILED = NAILS[NAILS.length - 1][0] / NAIL_REACH;
 
 /** A nail driven square through the joint, stopping short of the far side. */
-function nail(joint: Joint): Omit<HardwareNeed, "qty"> {
+function nailSize(joint: Joint): [length: number, gauge: number] {
   const fits = NAILS.filter(([length]) => length <= joint.throughDepth + joint.intoDepth - 5);
-  const [length, gauge] = fits.find(([l]) => l >= joint.throughDepth * NAIL_REACH) ?? fits[fits.length - 1] ?? NAILS[0];
+  return fits.find(([l]) => l >= joint.throughDepth * NAIL_REACH) ?? fits[fits.length - 1] ?? NAILS[0];
+}
+
+function nail(joint: Joint): Omit<HardwareNeed, "qty"> {
+  const [length, gauge] = nailSize(joint);
   return { key: `nail:${gauge}x${length}`, name: t("Wire nail {size}", { size: size(length, gauge) }), search: `trådspik ${length}x${swedish(gauge)}` };
 }
 
@@ -103,6 +111,14 @@ const wide = (part: Part) => Math.max(part.thickness, part.width);
 export type Placeable = "screws" | "nails";
 
 export const isPlaceable = (fastener: FastenerId): fastener is Placeable => fastener === "screws" || fastener === "nails";
+
+/**
+ * How wide the head of the screw or nail this joint takes is, in mm. A countersunk
+ * screw head is about twice its thread, a wire nail's a little more than twice its gauge.
+ */
+export function headDiameter(joint: Joint, fastener: Placeable): number {
+  return fastener === "screws" ? screwGauge(straightLength(joint), joint.short) * 2 : nailSize(joint)[1] * 2.3;
+}
 
 /** The slots of the joint that hold a fastener: the ones the user picked that the joint still has room for. */
 export function placedSpots(joint: Joint, saved: JointChoice | undefined): number[] {

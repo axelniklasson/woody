@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { GizmoHelper, GizmoViewport, Grid, Line, OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, LinearFilter, Plane, Quaternion, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray, type Sprite } from "three";
+import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, LinearFilter, Plane, Quaternion, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type Mesh, type PerspectiveCamera, type Ray, type Sprite } from "three";
 import { useShallow } from "zustand/react/shallow";
 import type { Part, Project, Vec3 } from "../types";
 import { buildEdgeData, buildMeshData, localVertices, partMatrix, projectBounds, rotateAboutOwnAxis, round, worldAxes } from "../lib/geometry";
 import { findOverlaps } from "../lib/collide";
 import { findJoints } from "../lib/joints";
-import { fastenerOptions, placedSpots, type Placeable } from "../lib/plan";
+import { fastenerOptions, headDiameter, placedSpots, type Placeable } from "../lib/plan";
 import { t } from "../i18n";
 import { isMac } from "../lib/keys";
 import { snapPosition, snapStretch } from "../lib/snap";
 import { visibleParts } from "../lib/stock";
 import { selectedIds, useProject, useStore } from "../store";
+import { drawHead, HEAD_FILL, HEAD_TEXTURE_PX, HEAD_VARIANTS } from "./fastenerArt";
 import { fmt, Icon, useMediaQuery } from "./ui";
 
 const RAD = Math.PI / 180;
@@ -188,6 +189,17 @@ interface FastenerMark {
   /** Unit direction it is driven in. */
   drive: Vec3;
   state: "open" | Placeable;
+  /** Width of the head in mm; 0 for a free spot. */
+  head: number;
+  /** Which of the drawn angles the head is turned to: no two screws stop at the same one. */
+  variant: number;
+}
+
+/** Always the same for the same fastener, and looks random between them. */
+function variantOf(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return (hash >>> 0) % HEAD_VARIANTS;
 }
 
 /**
@@ -201,48 +213,55 @@ function fastenerMarks(parts: Part[], choices: Project["joints"], tool: Placeabl
   for (const joint of findJoints(parts)) {
     const choice = choices[joint.key];
     const placed = placedSpots(joint, choice);
+    const kind = placed.length ? (choice.fastener as Placeable) : null;
+    const head = kind ? headDiameter(joint, kind) : 0;
     const free = tool !== null && fastenerOptions(joint).includes(tool) && (chosen.length === 0 || chosen.includes(joint.a) || chosen.includes(joint.b));
     joint.spots.forEach((at, slot) => {
-      const state = placed.includes(slot) ? (choice.fastener as Placeable) : free ? "open" : null;
-      if (at && state) marks.push({ id: `${joint.key}:${slot}`, jointKey: joint.key, slot, at, drive: joint.drive, state });
+      const id = `${joint.key}:${slot}`;
+      const state = kind && placed.includes(slot) ? kind : free ? "open" : null;
+      if (at && state) marks.push({ id, jointKey: joint.key, slot, at, drive: joint.drive, state, head: state === "open" ? 0 : head, variant: variantOf(id) });
     });
   }
   return marks;
 }
 
 /** Size of the fasten-mode targets on screen, whatever the zoom: small for a mouse, finger-sized for touch. */
-const SPOT_PX = { open: 12, screws: 16, nails: 16 };
-const SPOT_PX_TOUCH = { open: 16, screws: 20, nails: 20 };
-/** Radius of a head as drawn on the wood, a little over life size so it shows at table scale. */
-const HEAD_RADIUS = { screws: 6, nails: 4 };
-const HEAD_COLOR = "#3a3d42";
+const SPOT_PX = { open: 12, screws: 20, nails: 20 };
+const SPOT_PX_TOUCH = { open: 16, screws: 24, nails: 24 };
+/** From far away a head is drawn no smaller than this across, so it still shows as a dot. */
+const MIN_HEAD_PX = 5;
+/** A head as it lies on the wood. */
+function headTexture(kind: Placeable, variant: number): CanvasTexture {
+  const texture = new CanvasTexture(drawHead(kind, variant));
+  texture.colorSpace = SRGBColorSpace;
+  // Stays sharp when the face it lies on is seen at a low angle.
+  texture.anisotropy = 8;
+  return texture;
+}
 
-function spotTexture(state: FastenerMark["state"], palette: Palette): CanvasTexture {
+/** A fasten-mode target: a ring for a free spot, or the head in place, ringed so it reads as something to tap. */
+function spotTexture(state: FastenerMark["state"], palette: Palette, variant = 0): CanvasTexture {
+  const size = HEAD_TEXTURE_PX;
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
+  canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d")!;
-  ctx.beginPath();
-  ctx.arc(32, 32, 25, 0, Math.PI * 2);
-  ctx.fillStyle = state === "open" ? "#ffffff" : palette.accent;
-  ctx.fill();
-  ctx.lineWidth = state === "open" ? 9 : 5;
-  ctx.strokeStyle = state === "open" ? palette.accent : "#ffffff";
-  ctx.stroke();
-  ctx.strokeStyle = ctx.fillStyle = palette.accentInk;
-  if (state === "screws") {
-    // The cross of a screw head.
-    ctx.lineWidth = 7;
-    ctx.lineCap = "round";
+  const ring = (radius: number, width: number, color: string) => {
     ctx.beginPath();
-    ctx.moveTo(21, 32);
-    ctx.lineTo(43, 32);
-    ctx.moveTo(32, 21);
-    ctx.lineTo(32, 43);
+    ctx.arc(size / 2, size / 2, radius, 0, Math.PI * 2);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
     ctx.stroke();
-  } else if (state === "nails") {
+  };
+  if (state === "open") {
     ctx.beginPath();
-    ctx.arc(32, 32, 7, 0, Math.PI * 2);
+    ctx.arc(size / 2, size / 2, size * 0.39, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
     ctx.fill();
+    ring(size * 0.39, size * 0.14, palette.accent);
+  } else {
+    ctx.drawImage(drawHead(state, variant), 0, 0);
+    ring(size * 0.44, size * 0.1, "#ffffff");
+    ring(size * 0.44, size * 0.055, palette.accent);
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -254,25 +273,48 @@ function spotTexture(state: FastenerMark["state"], palette: Palette): CanvasText
  * spots are targets to tap, drawn over the model so none hides behind another part.
  */
 function Fasteners({ marks, fastening, palette }: { marks: FastenerMark[]; fastening: boolean; palette: Palette }) {
-  const textures = useMemo(
-    () => ({ open: spotTexture("open", palette), screws: spotTexture("screws", palette), nails: spotTexture("nails", palette) }),
+  const targets = useMemo(
+    () => ({
+      open: [spotTexture("open", palette)],
+      screws: VARIANTS.map((variant) => spotTexture("screws", palette, variant)),
+      nails: VARIANTS.map((variant) => spotTexture("nails", palette, variant)),
+    }),
     [palette],
   );
-  useEffect(() => () => Object.values(textures).forEach((texture) => texture.dispose()), [textures]);
-  if (fastening) return marks.map((mark) => <SpotTarget key={mark.id} mark={mark} texture={textures[mark.state]} />);
-  return marks.map((mark) => mark.state !== "open" && <Head key={mark.id} mark={mark} kind={mark.state} />);
+  const heads = useMemo(
+    () => ({ screws: VARIANTS.map((variant) => headTexture("screws", variant)), nails: VARIANTS.map((variant) => headTexture("nails", variant)) }),
+    [],
+  );
+  useEffect(() => () => Object.values(targets).flat().forEach((texture) => texture.dispose()), [targets]);
+  useEffect(() => () => Object.values(heads).flat().forEach((texture) => texture.dispose()), [heads]);
+  if (fastening) return marks.map((mark) => <SpotTarget key={mark.id} mark={mark} texture={targets[mark.state][mark.state === "open" ? 0 : mark.variant]} />);
+  return marks.map((mark) => mark.state !== "open" && <Head key={mark.id} mark={mark} texture={heads[mark.state][mark.variant]} />);
 }
 
+const VARIANTS = Array.from({ length: HEAD_VARIANTS }, (_, variant) => variant);
 const FORWARD = new Vector3(0, 0, 1);
 
-function Head({ mark, kind }: { mark: FastenerMark; kind: Placeable }) {
-  const out = new Vector3(...mark.drive).negate();
-  // Lifted a hair off the surface so the wood does not show through it.
-  const position = new Vector3(...mark.at).addScaledVector(out, 0.6);
+/** A head on the wood at its real size. */
+function Head({ mark, texture }: { mark: FastenerMark; texture: CanvasTexture }) {
+  const mesh = useRef<Mesh>(null);
+  const [position, quaternion] = useMemo(() => {
+    const out = new Vector3(...mark.drive).negate();
+    // A hair off the surface, so the wood does not show through it.
+    const place = new Vector3(...mark.at).addScaledVector(out, 0.4);
+    return [place, new Quaternion().setFromUnitVectors(FORWARD, out)];
+  }, [mark.at, mark.drive]);
+  // Life size up close; from across the room it is held at a few pixels so it does not vanish.
+  useFrame(({ camera, size }) => {
+    if (!mesh.current) return;
+    const eye = camera as PerspectiveCamera;
+    const pixels = (mark.head * size.height) / (2 * eye.position.distanceTo(position) * Math.tan((eye.fov * RAD) / 2));
+    mesh.current.scale.setScalar(Math.max(1, MIN_HEAD_PX / pixels));
+  });
   return (
-    <mesh position={position} quaternion={new Quaternion().setFromUnitVectors(FORWARD, out)} raycast={() => null}>
-      <circleGeometry args={[HEAD_RADIUS[kind], 20]} />
-      <meshStandardMaterial color={HEAD_COLOR} roughness={0.45} metalness={0.5} />
+    <mesh ref={mesh} position={position} quaternion={quaternion} raycast={() => null}>
+      <circleGeometry args={[mark.head / 2 / HEAD_FILL, 32]} />
+      {/* Drawn with its own light and shade, so it is shown as drawn: the scene's lights would wash the metal out. */}
+      <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
     </mesh>
   );
 }

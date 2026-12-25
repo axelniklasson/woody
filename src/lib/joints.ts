@@ -248,10 +248,13 @@ export function findJoints(parts: Part[]): Joint[] {
         };
       };
 
-      if (best.fa.end && best.fb.end) joints.push(from(A, B, "end", depthA <= depthB ? A : B));
+      // Through the thinner part. When they are as thick as each other, through the upper one:
+      // a screw is driven from above, not from underneath.
+      const thinner = depthA < depthB || (depthA === depthB && best.fa.normal.y <= 0.001) ? A : B;
+      if (best.fa.end && best.fb.end) joints.push(from(A, B, "end", thinner));
       else if (best.fa.end) joints.push(from(A, B, "butt", B));
       else if (best.fb.end) joints.push(from(B, A, "butt", A));
-      else joints.push(from(A, B, "face", depthA <= depthB ? A : B));
+      else joints.push(from(A, B, "face", thinner));
     }
   }
   return joints;
