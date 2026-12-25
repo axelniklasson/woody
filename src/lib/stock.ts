@@ -1,0 +1,146 @@
+import type { Part, ProductLink, Project, Stock, Supply } from "../types";
+import { cleanProductUrl, DEFAULT_STORE, STORES } from "./stores";
+
+export function newId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+const LUMBER_LENGTHS = [2400, 3000, 3600, 4200, 4800];
+
+/** Common metric sizes to start from; everything is editable per project. */
+export function defaultStock(): Stock[] {
+  return [
+    { id: "l-45x45", kind: "lumber", name: "45 × 45", thickness: 45, width: 45, lengths: LUMBER_LENGTHS, color: "#d8b07a" },
+    { id: "l-45x70", kind: "lumber", name: "45 × 70", thickness: 45, width: 70, lengths: LUMBER_LENGTHS, color: "#d2a56c" },
+    { id: "l-45x95", kind: "lumber", name: "45 × 95", thickness: 45, width: 95, lengths: LUMBER_LENGTHS, color: "#cc9c61" },
+    { id: "l-45x145", kind: "lumber", name: "45 × 145", thickness: 45, width: 145, lengths: LUMBER_LENGTHS, color: "#c49257" },
+    { id: "l-22x95", kind: "lumber", name: "22 × 95", thickness: 22, width: 95, lengths: LUMBER_LENGTHS, color: "#e3c495" },
+    { id: "l-22x145", kind: "lumber", name: "22 × 145", thickness: 22, width: 145, lengths: LUMBER_LENGTHS, color: "#dcba88" },
+    { id: "s-ply12", kind: "sheet", name: "Plywood 12", thickness: 12, width: 1220, lengths: [2440], color: "#e9d3a6" },
+    { id: "s-ply18", kind: "sheet", name: "Plywood 18", thickness: 18, width: 1220, lengths: [2440], color: "#e2c892" },
+    { id: "s-mdf16", kind: "sheet", name: "MDF 16", thickness: 16, width: 1220, lengths: [2440], color: "#b99a78" },
+  ];
+}
+
+export function stockLabel(stock: Stock): string {
+  return stock.kind === "lumber"
+    ? stock.name
+    : `${stock.name} (${stock.width} × ${stock.lengths[0] ?? 0})`;
+}
+
+export function makePart(stock: Stock, fields: Partial<Part> = {}): Part {
+  const sheet = stock.kind === "sheet";
+  return {
+    id: newId(),
+    name: sheet ? "Panel" : "Board",
+    stockId: stock.id,
+    length: 600,
+    width: sheet ? 400 : stock.width,
+    thickness: stock.thickness,
+    position: [0, stock.thickness / 2, 0],
+    rotation: [0, 0, 0],
+    startCut: { miter: 0, bevel: 0 },
+    endCut: { miter: 0, bevel: 0 },
+    grainLock: sheet,
+    done: false,
+    ...fields,
+  };
+}
+
+export function emptyProject(name: string): Project {
+  return {
+    id: newId(),
+    name,
+    parts: [],
+    stock: defaultStock(),
+    kerf: 3,
+    grid: 10,
+    supplies: [],
+    storeId: DEFAULT_STORE,
+    products: {},
+    updatedAt: Date.now(),
+  };
+}
+
+/** Accepts anything shaped roughly like a project and fills in what is missing. */
+export function sanitizeProject(raw: unknown): Project | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<Project>;
+  if (!Array.isArray(r.parts) || !Array.isArray(r.stock)) return null;
+  const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  const vec = (v: unknown): [number, number, number] =>
+    Array.isArray(v) && v.length === 3 ? [num(v[0], 0), num(v[1], 0), num(v[2], 0)] : [0, 0, 0];
+  const cut = (v: unknown) => {
+    const c = (v ?? {}) as { miter?: unknown; bevel?: unknown };
+    return { miter: num(c.miter, 0), bevel: num(c.bevel, 0) };
+  };
+
+  const stock: Stock[] = r.stock
+    .filter((s): s is Stock => !!s && typeof s === "object" && typeof (s as Stock).id === "string")
+    .map((s) => ({
+      id: s.id,
+      kind: s.kind === "sheet" ? "sheet" : "lumber",
+      name: String(s.name ?? "Stock").slice(0, 60),
+      thickness: Math.max(1, num(s.thickness, 18)),
+      width: Math.max(1, num(s.width, 95)),
+      lengths: Array.isArray(s.lengths) ? s.lengths.map((l) => num(l, 0)).filter((l) => l > 0) : [2400],
+      color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? String(s.color) : "#d2a56c",
+      ...(typeof s.search === "string" && s.search.trim() ? { search: s.search.slice(0, 80) } : {}),
+    }));
+  if (stock.length === 0) return null;
+  const ids = new Set(stock.map((s) => s.id));
+
+  const parts: Part[] = r.parts
+    .filter((p): p is Part => !!p && typeof p === "object" && ids.has((p as Part).stockId))
+    .map((p) => ({
+      id: typeof p.id === "string" ? p.id : newId(),
+      name: String(p.name ?? "Part").slice(0, 60),
+      stockId: p.stockId,
+      length: Math.max(1, num(p.length, 600)),
+      width: Math.max(1, num(p.width, 95)),
+      thickness: Math.max(1, num(p.thickness, 18)),
+      position: vec(p.position),
+      rotation: vec(p.rotation),
+      startCut: cut(p.startCut),
+      endCut: cut(p.endCut),
+      grainLock: !!p.grainLock,
+      done: !!p.done,
+    }));
+
+  const supplies: Supply[] = (Array.isArray(r.supplies) ? r.supplies : [])
+    .filter((x): x is Supply => !!x && typeof x === "object")
+    .slice(0, 200)
+    .map((x) => ({
+      id: typeof x.id === "string" ? x.id : newId(),
+      name: String(x.name ?? "").slice(0, 80),
+      qty: Math.max(0, num(x.qty, 1)),
+    }));
+
+  // Keep only products for lines and stores that exist, on the store's own site.
+  const lineKeys = new Set([...stock.map((x) => `stock:${x.id}`), ...supplies.map((x) => `supply:${x.id}`)]);
+  const products: Project["products"] = {};
+  const rawProducts = r.products && typeof r.products === "object" ? r.products : {};
+  for (const [key, perStore] of Object.entries(rawProducts)) {
+    if (!lineKeys.has(key) || !perStore || typeof perStore !== "object") continue;
+    for (const store of STORES) {
+      const link = (perStore as Record<string, Partial<ProductLink> | undefined>)[store.id];
+      if (!link || typeof link !== "object") continue;
+      const url = typeof link.url === "string" ? (cleanProductUrl(store, link.url) ?? "") : "";
+      const price = typeof link.price === "number" && Number.isFinite(link.price) && link.price >= 0 ? link.price : null;
+      if (url || price !== null) (products[key] ??= {})[store.id] = { url, price };
+    }
+  }
+
+  return {
+    id: newId(),
+    name: String(r.name ?? "Imported project").slice(0, 80),
+    parts,
+    stock,
+    kerf: Math.max(0, num(r.kerf, 3)),
+    grid: Math.max(0, num(r.grid, 10)),
+    supplies,
+    storeId: STORES.some((x) => x.id === r.storeId) ? String(r.storeId) : DEFAULT_STORE,
+    products,
+    updatedAt: Date.now(),
+  };
+}
