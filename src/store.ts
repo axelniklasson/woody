@@ -47,6 +47,8 @@ export interface State {
   fitTick: number;
   /** Alignment lines shown while a part is being dragged. */
   guides: SnapGuide[];
+  /** The end of the selected part whose cut is being edited, to point it out in the 3D view. */
+  endHint: "start" | "end" | null;
 
   setView(view: View): void;
   setTab(tab: Tab): void;
@@ -60,6 +62,7 @@ export interface State {
   notify(message: string): void;
   requestFit(): void;
   setGuides(guides: SnapGuide[]): void;
+  setEndHint(end: "start" | "end" | null): void;
   startTour(): void;
   setTourStep(step: number): void;
   endTour(): void;
@@ -229,6 +232,7 @@ export const useStore = create<State>()(
         future: [],
         fitTick: 0,
         guides: [],
+        endHint: null,
 
         setView: (view) => set({ view }),
         setTab: (tab) => set({ tab }),
@@ -245,6 +249,9 @@ export const useStore = create<State>()(
           toastTimer = setTimeout(() => set({ toast: null }), 2600);
         },
         requestFit: () => set({ fitTick: get().fitTick + 1 }),
+        setEndHint: (endHint) => {
+          if (endHint !== get().endHint) set({ endHint });
+        },
         setGuides: (guides) => {
           if (guides.length || get().guides.length) set({ guides });
         },

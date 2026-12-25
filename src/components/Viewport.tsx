@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { GizmoHelper, GizmoViewport, Grid, Line, OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, CanvasTexture, LinearFilter, Plane, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray } from "three";
+import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, LinearFilter, Plane, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray } from "three";
 import type { Part, Vec3 } from "../types";
-import { buildEdgeData, buildMeshData, partMatrix, projectBounds, rotateAboutOwnAxis, round, worldAxes } from "../lib/geometry";
+import { buildEdgeData, buildMeshData, localVertices, partMatrix, projectBounds, rotateAboutOwnAxis, round, worldAxes } from "../lib/geometry";
 import { findOverlaps } from "../lib/collide";
 import { t } from "../i18n";
 import { isMac } from "../lib/keys";
@@ -161,6 +161,7 @@ interface PartMeshProps {
 function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet, palette }: PartMeshProps) {
   const lit = selected || picked;
   const rotating = useStore((st) => st.moveMode === "rotate");
+  const endHint = useStore((st) => (selected ? st.endHint : null));
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as { enabled: boolean } | null;
   const drag = useRef<{ plane: Plane; start: Vector3; origins: Map<string, Vec3>; lift: boolean; moved: boolean; copy: boolean } | null>(null);
@@ -318,8 +319,9 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
       <lineSegments geometry={edges} raycast={() => null}>
         <lineBasicMaterial color={edgeColor} transparent opacity={lit || overlapping ? 1 : 0.55} />
       </lineSegments>
+      {selected && endHint && <EndMarker part={part} end={endHint} palette={palette} />}
       {selected && rotating && ([0, 1, 2] as const).map((axis) => <RotateRing key={axis} part={part} axis={axis} palette={palette} />)}
-      {selected && !rotating && (
+      {selected && !rotating && !endHint && (
         <>
           <StretchHandle part={part} axis={0} sign={-1} palette={palette} />
           <StretchHandle part={part} axis={0} sign={1} palette={palette} />
@@ -336,6 +338,31 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
         </>
       )}
     </group>
+  );
+}
+
+/**
+ * Points out one end of the selected part while its cut is being edited: the end face
+ * filled and outlined, with "Start" or "End" on it. Drawn over everything, so it shows
+ * even when that end faces away or sits inside a joint.
+ */
+function EndMarker({ part, end, palette }: { part: Part; end: "start" | "end"; palette: Palette }) {
+  const corners = useMemo(() => localVertices(part).slice(end === "start" ? 0 : 4, end === "start" ? 4 : 8), [part, end]);
+  const face = useMemo(() => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(new Float32Array([0, 1, 2, 0, 2, 3].flatMap((i) => corners[i])), 3));
+    return geometry;
+  }, [corners]);
+  useEffect(() => () => face.dispose(), [face]);
+  const centre = [0, 1, 2].map((axis) => corners.reduce((sum, corner) => sum + corner[axis], 0) / 4) as Vec3;
+  return (
+    <>
+      <mesh geometry={face} renderOrder={8} raycast={() => null}>
+        <meshBasicMaterial color={palette.accent} transparent opacity={0.6} side={DoubleSide} depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <Line points={[...corners, corners[0]]} color={palette.accent} lineWidth={3} depthTest={false} renderOrder={9} raycast={() => null} />
+      <DimLabel position={centre} text={end === "start" ? t("Start") : t("End")} palette={palette} strong />
+    </>
   );
 }
 

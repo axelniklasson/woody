@@ -38,7 +38,8 @@ computer, in Swedish (the default) and English.
   stores. Any material can also be given a colour of your own.
 - **Angled cuts.** Each end of a board takes a miter (across the width) and a
   bevel (through the thickness), drawn in 3D and listed in the cut list. Length
-  is always long point to long point.
+  is always long point to long point. Pointing at the start or end cut, or
+  typing in it, marks that end of the part in the 3D view.
 - **Overlap check.** Parts that cut into each other are outlined in red.
 - **Cut list.** Identical parts are grouped and lettered. Lumber is packed onto
   the board lengths you can buy and panels are nested on sheets with straight

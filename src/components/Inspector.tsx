@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { EndCut, Part, Vec3 } from "../types";
 import { t } from "../i18n";
 import { cutsCollide, MAX_CUT_ANGLE, partBounds, rotateAboutWorldAxis, round } from "../lib/geometry";
@@ -131,8 +132,7 @@ export function Inspector() {
       )}
 
       <h3 className="section-title">{t("End cuts")}</h3>
-      <CutEditor label={t("Start")} flipLabel={t("Flip start cut")} cut={part.startCut} onChange={(startCut, f) => set({ startCut }, `start${f}`)} />
-      <CutEditor label={t("End")} flipLabel={t("Flip end cut")} cut={part.endCut} onChange={(endCut, f) => set({ endCut }, `end${f}`)} />
+      <EndCuts part={part} set={set} />
       {cutsCollide(part) ? (
         <p className="note danger">{t("These cuts cross each other. Make the board longer or the angles smaller.")}</p>
       ) : (
@@ -189,10 +189,45 @@ export function Inspector() {
   );
 }
 
-function CutEditor({ label, flipLabel, cut, onChange }: { label: string; flipLabel: string; cut: EndCut; onChange(cut: EndCut, field: string): void }) {
+type End = "start" | "end";
+
+/** The cuts on the two ends. Pointing at a row, or typing in it, marks that end of the part in the 3D view. */
+function EndCuts({ part, set }: { part: Part; set(patch: Partial<Part>, field: string): void }) {
+  const setEndHint = useStore((s) => s.setEndHint);
+  // The row under the pointer wins over the row being typed in, which shows again when the pointer leaves.
+  const at = useRef<{ over: End | null; focused: End | null }>({ over: null, focused: null });
+  const mark = (change: Partial<{ over: End | null; focused: End | null }>) => {
+    Object.assign(at.current, change);
+    setEndHint(at.current.over ?? at.current.focused);
+  };
+  useEffect(() => () => setEndHint(null), [setEndHint]);
+  return (
+    <>
+      <CutEditor end="start" label={t("Start")} flipLabel={t("Flip start cut")} cut={part.startCut} onMark={mark} onChange={(startCut, f) => set({ startCut }, `start${f}`)} />
+      <CutEditor end="end" label={t("End")} flipLabel={t("Flip end cut")} cut={part.endCut} onMark={mark} onChange={(endCut, f) => set({ endCut }, `end${f}`)} />
+    </>
+  );
+}
+
+interface CutEditorProps {
+  end: End;
+  label: string;
+  flipLabel: string;
+  cut: EndCut;
+  onMark(change: Partial<{ over: End | null; focused: End | null }>): void;
+  onChange(cut: EndCut, field: string): void;
+}
+
+function CutEditor({ end, label, flipLabel, cut, onMark, onChange }: CutEditorProps) {
   const angled = cut.miter !== 0 || cut.bevel !== 0;
   return (
-    <div className="cut-row">
+    <div
+      className="cut-row"
+      onPointerEnter={() => onMark({ over: end })}
+      onPointerLeave={() => onMark({ over: null })}
+      onFocus={() => onMark({ focused: end })}
+      onBlur={() => onMark({ focused: null })}
+    >
       <span className="cut-label">{label}</span>
       <NumberField
         label={t("Miter")}
