@@ -2,6 +2,7 @@ import type { Vec3 } from "./types";
 import { t, tk } from "./i18n";
 import { copyShareLink, crossFade, downloadProject } from "./lib/actions";
 import { partBounds, rotateAboutWorldAxis, round } from "./lib/geometry";
+import { visibleParts } from "./lib/stock";
 import { selectedIds, type State } from "./store";
 
 export type CommandGroup = "Edit" | "Part" | "View" | "Project" | "Help";
@@ -99,7 +100,25 @@ export const COMMANDS: Command[] = [
     group: "Part",
     key: "mod+a",
     when: (s) => inDesign(s) && project(s).parts.length > 0,
-    run: (s) => s.selectMany(project(s).parts.map((p) => p.id)),
+    run: (s) => s.selectMany(visibleParts(project(s)).map((p) => p.id)),
+  },
+  {
+    id: "part.group",
+    title: tk("Group selected parts into a layer"),
+    group: "Part",
+    key: "mod+g",
+    when: (s) => inDesign(s) && hasSelection(s),
+    run: (s) => {
+      s.groupParts(selectedIds(s));
+    },
+  },
+  {
+    id: "part.ungroup",
+    title: tk("Take selected parts out of their layer"),
+    group: "Part",
+    key: "mod+shift+g",
+    when: (s) => inDesign(s) && selectedIds(s).some((id) => project(s).parts.find((p) => p.id === id)?.layerId),
+    run: (s) => s.setLayer(selectedIds(s), null),
   },
   { id: "part.deselect", title: tk("Deselect"), group: "Part", key: "escape", when: hasSelection, run: (s) => s.select(null) },
   { id: "part.next", title: tk("Select next part"), group: "Part", key: "]", when: inDesign, run: step(1) },

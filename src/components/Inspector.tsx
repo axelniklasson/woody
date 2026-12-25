@@ -8,6 +8,39 @@ import { Icon, NumberField, TextField } from "./ui";
 
 const AXES = ["X", "Y", "Z"] as const;
 
+/** Which layer the given parts are in, with the choice to move them to another, a new one or none. */
+function LayerPicker({ ids }: { ids: string[] }) {
+  const project = useProject();
+  const setLayer = useStore((s) => s.setLayer);
+  const groupParts = useStore((s) => s.groupParts);
+  const known = new Set(project.layers.map((l) => l.id));
+  const inLayers = new Set(project.parts.filter((p) => ids.includes(p.id)).map((p) => (p.layerId && known.has(p.layerId) ? p.layerId : "")));
+  const value = inLayers.size === 1 ? [...inLayers][0] : "mixed";
+
+  return (
+    <label className="field">
+      <span className="field-label">{t("Layer")}</span>
+      <span className="field-input">
+        <select
+          value={value}
+          onChange={(e) => {
+            const to = e.target.value;
+            if (to === "new") groupParts(ids);
+            else setLayer(ids, to || null);
+          }}
+        >
+          {value === "mixed" && <option value="mixed" disabled>{t("Different layers")}</option>}
+          <option value="">{t("No layer")}</option>
+          {project.layers.map((l) => (
+            <option key={l.id} value={l.id}>{l.name}</option>
+          ))}
+          <option value="new">{t("New layer")}</option>
+        </select>
+      </span>
+    </label>
+  );
+}
+
 export function Inspector() {
   const project = useProject();
   const part = useSelectedPart();
@@ -24,6 +57,7 @@ export function Inspector() {
     return (
       <div className="panel-section">
         <p className="empty">{t("{n} parts selected. Select one on its own to edit it.", { n: several.length })}</p>
+        <LayerPicker ids={several} />
         <div className="inspector-actions">
           <button className="btn" onClick={() => selectMany([])}>
             {t("Deselect")}
@@ -73,6 +107,8 @@ export function Inspector() {
           </select>
         </span>
       </label>
+
+      <LayerPicker ids={[part.id]} />
 
       <h3 className="section-title">{t("Size")}</h3>
       <div className="grid-3">

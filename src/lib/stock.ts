@@ -1,4 +1,4 @@
-import type { FastenerId, Finish, JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "../types";
+import type { FastenerId, Finish, JointChoice, Layer, Part, PlanNote, ProductLink, Project, Stock, Supply } from "../types";
 import { t, tk } from "../i18n";
 import { cleanProductUrl, DEFAULT_STORE, STORES } from "./stores";
 
@@ -53,9 +53,25 @@ export function finishNote(stock: Stock): string {
   return finish ? `, ${t(finish.label).toLowerCase()}` : "";
 }
 
+/** A board size of the user's own, e.g. 45 × 25. The same size gets the same id in every project. */
+export function customLumber(thickness: number, width: number): Stock {
+  return { id: `c-${thickness}x${width}`, kind: "lumber", name: `${thickness} × ${width}`, thickness, width, lengths: LUMBER_LENGTHS, color: PINE };
+}
+
+/** Whether a stock size is one of the sizes every project starts with. */
+export function isBuiltInStock(id: string): boolean {
+  return defaultStock().some((s) => s.id === id);
+}
+
 export function stockLabel(stock: Stock): string {
   const name = stock.kind === "lumber" ? stock.name : `${stock.name} (${stock.width} × ${stock.lengths[0] ?? 0})`;
   return name + finishNote(stock);
+}
+
+/** The parts drawn in the 3D view: every part whose layer is not hidden. */
+export function visibleParts(project: Project): Part[] {
+  const hidden = new Set(project.layers.filter((l) => l.hidden).map((l) => l.id));
+  return hidden.size === 0 ? project.parts : project.parts.filter((p) => !p.layerId || !hidden.has(p.layerId));
 }
 
 export function makePart(stock: Stock, fields: Partial<Part> = {}): Part {
@@ -82,6 +98,7 @@ export function emptyProject(name: string): Project {
     id: newId(),
     name,
     parts: [],
+    layers: [],
     stock: defaultStock(),
     kerf: 3,
     grid: 10,
@@ -126,6 +143,17 @@ export function sanitizeProject(raw: unknown): Project | null {
   if (stock.length === 0) return null;
   const ids = new Set(stock.map((s) => s.id));
 
+  const layers: Layer[] = (Array.isArray(r.layers) ? r.layers : [])
+    .filter((l): l is Layer => !!l && typeof l === "object" && typeof (l as Layer).id === "string")
+    .slice(0, 200)
+    .map((l) => ({
+      id: l.id,
+      name: String(l.name ?? t("Layer")).slice(0, 60),
+      ...(l.hidden ? { hidden: true } : {}),
+      ...(l.collapsed ? { collapsed: true } : {}),
+    }));
+  const layerIds = new Set(layers.map((l) => l.id));
+
   const parts: Part[] = r.parts
     .filter((p): p is Part => !!p && typeof p === "object" && ids.has((p as Part).stockId))
     .map((p) => ({
@@ -141,6 +169,7 @@ export function sanitizeProject(raw: unknown): Project | null {
       endCut: cut(p.endCut),
       grainLock: !!p.grainLock,
       done: !!p.done,
+      ...(typeof p.layerId === "string" && layerIds.has(p.layerId) ? { layerId: p.layerId } : {}),
     }));
 
   const supplies: Supply[] = (Array.isArray(r.supplies) ? r.supplies : [])
@@ -191,6 +220,8 @@ export function sanitizeProject(raw: unknown): Project | null {
     id: newId(),
     name: String(r.name ?? t("Imported project")).slice(0, 80),
     parts,
+    // A layer lasts as long as it has parts.
+    layers: layers.filter((l) => parts.some((p) => p.layerId === l.id)),
     stock,
     kerf: Math.max(0, num(r.kerf, 3)),
     grid: Math.max(0, num(r.grid, 10)),

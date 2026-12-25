@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Finish, Stock } from "../types";
 import { t } from "../i18n";
-import { finishColor, FINISHES } from "../lib/stock";
+import { finishColor, FINISHES, isBuiltInStock } from "../lib/stock";
 import { useProject, useStore } from "../store";
 import { Icon, NumberField, TextField } from "./ui";
 
@@ -44,6 +44,8 @@ function StockRow({ stock }: { stock: Stock }) {
   const removeStock = useStore((s) => s.removeStock);
   const used = useStore((s) => s.projects[s.currentId].parts.filter((p) => p.stockId === stock.id).length);
   const only = useStore((s) => s.projects[s.currentId].stock.length <= 1);
+  const kept = useStore((s) => s.myStock.some((mine) => mine.id === stock.id));
+  const keepStock = useStore((s) => s.keepStock);
   const [open, setOpen] = useState(false);
   const [lengths, setLengths] = useState<string | null>(null);
   const sheet = stock.kind === "sheet";
@@ -109,6 +111,12 @@ function StockRow({ stock }: { stock: Stock }) {
               </select>
             </span>
           </label>
+          {!isBuiltInStock(stock.id) && (
+            <label className="check">
+              <input type="checkbox" checked={kept} onChange={(e) => keepStock(stock, e.target.checked)} />
+              {t("Start new projects with this size")}
+            </label>
+          )}
           <div className="stock-foot">
             <label className="color-pick">
               <input type="color" value={stock.color} onChange={(e) => updateStock(stock.id, { color: e.target.value })} />

@@ -8,6 +8,7 @@ import { findOverlaps } from "../lib/collide";
 import { t } from "../i18n";
 import { isMac } from "../lib/keys";
 import { snapPosition, snapStretch } from "../lib/snap";
+import { visibleParts } from "../lib/stock";
 import { selectedIds, useProject, useStore } from "../store";
 import { fmt, Icon, useMediaQuery } from "./ui";
 
@@ -44,7 +45,9 @@ export function Viewport() {
   const narrow = useMediaQuery("(max-width: 899px)");
   const palette = dark ? DARK : LIGHT;
 
-  const overlaps = useMemo(() => findOverlaps(project.parts), [project.parts]);
+  // Parts in a hidden layer are left out of the view, and of what the others snap to.
+  const shown = useMemo(() => visibleParts(project), [project.parts, project.layers]);
+  const overlaps = useMemo(() => findOverlaps(shown), [shown]);
   const sheets = useMemo(() => new Set(project.stock.filter((x) => x.kind === "sheet").map((x) => x.id)), [project.stock]);
 
   return (
@@ -70,7 +73,7 @@ export function Viewport() {
           fadeDistance={30000}
           fadeStrength={1.5}
         />
-        {project.parts.map((part) => (
+        {shown.map((part) => (
           <PartMesh
             key={part.id}
             part={part}
@@ -86,7 +89,7 @@ export function Viewport() {
         {guides.map((g, i) => (
           <Line key={i} points={[g.from, g.to]} color={GUIDE} lineWidth={1.5} depthTest={false} renderOrder={9} raycast={() => null} />
         ))}
-        {showDims && <OverallDimensions parts={project.parts} palette={palette} />}
+        {showDims && <OverallDimensions parts={shown} palette={palette} />}
         <OrbitControls makeDefault enableDamping={false} maxPolarAngle={Math.PI * 0.95} />
         <SmoothZoom />
         <CameraRig fitKey={`${project.id}:${fitTick}`} />
@@ -196,17 +199,18 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
   };
 
   const onPointerDown = (e: ThreeEvent<PointerEvent>) => {
-    // Holding ⌘ (Ctrl elsewhere) drags a copy out of any part, selected or not.
-    const copy = isMac ? e.metaKey : e.ctrlKey;
+    const store = useStore.getState();
+    // Dragging one of several selected parts takes the others along.
+    const chosen = selectedIds(store);
+    const group = chosen.includes(part.id) ? chosen : [part.id];
+    // Holding ⌘ (Ctrl elsewhere) drags a copy out of any part, selected or not. With several
+    // parts selected, Alt (Option) does too, and lifts the copy: a second tier in one drag.
+    const copy = (isMac ? e.metaKey : e.ctrlKey) || (e.altKey && group.length > 1);
     if ((!lit && !copy) || e.button !== 0) return;
     // A handle under the pointer takes the drag, even when the part's own surface is in front of it.
     if (e.intersections.some((hit) => hit.object.userData.handle)) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture(e.pointerId);
-    const store = useStore.getState();
-    // Dragging one of several selected parts takes the others along.
-    const chosen = selectedIds(store);
-    const group = chosen.includes(part.id) ? chosen : [part.id];
     const parts = store.projects[store.currentId].parts;
     const lift = store.moveMode === "height" || e.altKey;
     drag.current = {
@@ -260,7 +264,7 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
     const proposed: Vec3 = d.lift ? [origin[0], origin[1] + delta.y, origin[2]] : [origin[0] + delta.x, origin[1], origin[2] + delta.z];
     const snapped = snapPosition(
       { ...part, position: proposed },
-      project.parts.filter((p) => !d.origins.has(p.id)),
+      visibleParts(project).filter((p) => !d.origins.has(p.id)),
       d.lift ? [1] : [0, 2],
       reach * 0.012,
       e.shiftKey ? 0 : project.grid,
@@ -408,7 +412,7 @@ function StretchHandle({ part, axis, sign, palette }: { part: Part; axis: 0 | 2;
       d.origin.toArray() as Vec3,
       d.dir.toArray() as Vec3,
       t - d.t0,
-      project.parts.filter((p) => p.id !== part.id),
+      visibleParts(project).filter((p) => p.id !== part.id),
       reach * 0.012,
     );
     let size = d.size + pulled.distance;

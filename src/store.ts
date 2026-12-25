@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { JointChoice, Part, PlanNote, ProductLink, Project, Stock, Supply } from "./types";
+import type { JointChoice, Layer, Part, PlanNote, ProductLink, Project, Stock, Supply } from "./types";
 import { partBounds, projectBounds } from "./lib/geometry";
-import { emptyProject, makePart, newId } from "./lib/stock";
+import { customLumber, emptyProject, makePart, newId } from "./lib/stock";
 import { DEFAULT_LANG, getLang, LANGS, setLang as applyLang, t, type Lang } from "./i18n";
 import type { SnapGuide } from "./lib/snap";
 import { cleanProductUrl, DEFAULT_STORE, storeById, STORES } from "./lib/stores";
@@ -38,6 +38,8 @@ export interface State {
   tourDone: boolean;
   /** Shortcut overrides: command id → key combo, or null for unbound. */
   keymap: Record<string, string | null>;
+  /** Sizes of the user's own that every new project starts with, on top of the built-in ones. */
+  myStock: Stock[];
   lang: Lang;
   past: Project[];
   future: Project[];
@@ -72,6 +74,13 @@ export interface State {
   redo(): void;
 
   addPart(stockId: string): void;
+  /**
+   * Add a board of a size typed in by hand. The size joins this project's materials
+   * (unless it is there already) and, with `keep`, every new project's too.
+   */
+  addCustomPart(thickness: number, width: number, keep: boolean): void;
+  /** Start new projects with this size, or stop doing so. */
+  keepStock(stock: Stock, keep: boolean): void;
   addParts(parts: Part[]): void;
   updatePart(id: string, patch: Partial<Part>, opts?: { history?: boolean; coalesce?: string }): void;
   /** Change several parts at once: part id → the fields to change. */
@@ -87,6 +96,14 @@ export interface State {
   /** Remove several parts as one undo step. */
   removeParts(ids: string[]): void;
   toggleDone(ids: string[], done: boolean): void;
+
+  /** Put these parts in a new layer, and return its id. */
+  groupParts(ids: string[]): string;
+  /** Move parts into a layer, or out of any layer with null. */
+  setLayer(ids: string[], layerId: string | null): void;
+  updateLayer(id: string, patch: Partial<Omit<Layer, "id">>): void;
+  /** Take a layer away; its parts stay, in no layer. */
+  removeLayer(id: string): void;
 
   updateProject(patch: Partial<Pick<Project, "name" | "kerf" | "grid">>): void;
   addStock(kind: Stock["kind"]): void;
@@ -135,10 +152,17 @@ function starterProject(): Project {
   return project;
 }
 
+/** A layer lasts as long as it has parts: drop the ones that were just emptied. */
+function withoutEmptyLayers(p: Project): Project {
+  const used = new Set(p.parts.map((part) => part.layerId));
+  return p.layers.every((l) => used.has(l.id)) ? p : { ...p, layers: p.layers.filter((l) => used.has(l.id)) };
+}
+
 /** Projects saved by an older version lack the newer fields. */
 function upgradeProject(p: Project): Project {
   return {
     ...p,
+    layers: p.layers ?? [],
     supplies: p.supplies ?? [],
     storeId: STORES.some((s) => s.id === p.storeId) ? p.storeId : DEFAULT_STORE,
     products: p.products ?? {},
@@ -199,6 +223,7 @@ export const useStore = create<State>()(
         tourStep: null,
         tourDone: false,
         keymap: {},
+        myStock: [],
         lang: DEFAULT_LANG,
         past: [],
         future: [],
@@ -289,6 +314,25 @@ export const useStore = create<State>()(
           mutate((p) => ({ ...p, parts: [...p.parts, part] }));
           get().select(part.id);
         },
+        addCustomPart: (thickness, width, keep) => {
+          const project = get().projects[get().currentId];
+          // 45 × 25 and 25 × 45 are the same timber: use the size if the project has it either way round.
+          const same = (s: Stock) =>
+            s.kind === "lumber" && !s.finish && ((s.thickness === thickness && s.width === width) || (s.thickness === width && s.width === thickness));
+          const made = customLumber(thickness, width);
+          const stock = project.stock.find(same) ?? (project.stock.some((s) => s.id === made.id) ? { ...made, id: newId() } : made);
+          const fresh = !project.stock.includes(stock);
+          const part = makePart(stock);
+          part.position = freeSpot(project, part);
+          mutate((p) => ({ ...p, stock: fresh ? [...p.stock, stock] : p.stock, parts: [...p.parts, part] }));
+          if (keep) get().keepStock(stock, true);
+          set({ addStockId: stock.id });
+          get().select(part.id);
+        },
+        keepStock: (stock, keep) => {
+          const others = get().myStock.filter((s) => s.id !== stock.id);
+          set({ myStock: keep ? [...others, stock] : others });
+        },
         addParts: (parts) => {
           if (parts.length === 0) return;
           const project = get().projects[get().currentId];
@@ -354,11 +398,57 @@ export const useStore = create<State>()(
         removePart: (id) => get().removeParts([id]),
         removeParts: (ids) => {
           const gone = new Set(ids);
-          mutate((p) => ({ ...p, parts: p.parts.filter((part) => !gone.has(part.id)) }));
+          mutate((p) => withoutEmptyLayers({ ...p, parts: p.parts.filter((part) => !gone.has(part.id)) }));
           get().selectMany(selectedIds(get()).filter((id) => !gone.has(id)));
         },
         toggleDone: (ids, done) =>
           mutate(mapParts((part) => (ids.includes(part.id) ? { ...part, done } : part)), { history: false }),
+
+        groupParts: (ids) => {
+          const id = newId();
+          const taken = new Set(get().projects[get().currentId].layers.map((l) => l.name));
+          let n = taken.size + 1;
+          while (taken.has(t("Layer {n}", { n }))) n++;
+          mutate((p) =>
+            withoutEmptyLayers({
+              ...p,
+              layers: [...p.layers, { id, name: t("Layer {n}", { n }) }],
+              parts: p.parts.map((part) => (ids.includes(part.id) ? { ...part, layerId: id } : part)),
+            }),
+          );
+          return id;
+        },
+        setLayer: (ids, layerId) =>
+          mutate((p) =>
+            withoutEmptyLayers({
+              ...p,
+              parts: p.parts.map((part) => {
+                if (!ids.includes(part.id)) return part;
+                const { layerId: _old, ...bare } = part;
+                return layerId ? { ...bare, layerId } : bare;
+              }),
+            }),
+          ),
+        updateLayer: (id, patch) => {
+          // Showing, hiding and folding are not edits to undo; a new name is.
+          const edit = "name" in patch;
+          mutate((p) => ({ ...p, layers: p.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }), edit ? { coalesce: `layer:${id}` } : { history: false });
+          // Parts that are no longer drawn cannot stay selected.
+          if (patch.hidden) {
+            const parts = get().projects[get().currentId].parts;
+            get().selectMany(selectedIds(get()).filter((partId) => parts.find((p) => p.id === partId)?.layerId !== id));
+          }
+        },
+        removeLayer: (id) =>
+          mutate((p) => ({
+            ...p,
+            layers: p.layers.filter((l) => l.id !== id),
+            parts: p.parts.map((part) => {
+              if (part.layerId !== id) return part;
+              const { layerId: _old, ...bare } = part;
+              return bare;
+            }),
+          })),
 
         updateProject: (patch) => mutate((p) => ({ ...p, ...patch }), { coalesce: `project:${Object.keys(patch).join()}` }),
         addStock: (kind) => {
@@ -368,7 +458,7 @@ export const useStore = create<State>()(
               : { id: newId(), kind, name: t("New board"), thickness: 21, width: 95, lengths: [2400, 3600, 4800], color: "#d2a56c" };
           mutate((p) => ({ ...p, stock: [...p.stock, stock] }));
         },
-        updateStock: (id, patch) =>
+        updateStock: (id, patch) => {
           mutate(
             (p) => {
               const stock = p.stock.map((s) => (s.id === id ? { ...s, ...patch } : s));
@@ -386,7 +476,11 @@ export const useStore = create<State>()(
               return { ...p, stock, parts };
             },
             { coalesce: `stock:${id}:${Object.keys(patch).join()}` },
-          ),
+          );
+          // A size kept for new projects follows the changes made to it here.
+          const updated = get().projects[get().currentId].stock.find((s) => s.id === id);
+          if (updated && get().myStock.some((s) => s.id === id)) get().keepStock(updated, true);
+        },
         removeStock: (id) => {
           const project = get().projects[get().currentId];
           if (project.parts.some((p) => p.stockId === id) || project.stock.length <= 1) return;
@@ -439,6 +533,7 @@ export const useStore = create<State>()(
 
         newProject: () => {
           const project = emptyProject(t("Untitled project"));
+          project.stock = [...project.stock, ...get().myStock.filter((mine) => !project.stock.some((s) => s.id === mine.id))];
           set((s) => ({
             projects: { ...s.projects, [project.id]: project },
             currentId: project.id,
@@ -482,9 +577,9 @@ export const useStore = create<State>()(
     {
       name: "woody",
       version: 1,
-      partialize: (s) => ({ projects: s.projects, currentId: s.currentId, tourDone: s.tourDone, keymap: s.keymap, lang: s.lang }),
+      partialize: (s) => ({ projects: s.projects, currentId: s.currentId, tourDone: s.tourDone, keymap: s.keymap, myStock: s.myStock, lang: s.lang }),
       merge: (persisted, current) => {
-        const saved = persisted as Partial<Pick<State, "projects" | "currentId" | "tourDone" | "keymap" | "lang">> | undefined;
+        const saved = persisted as Partial<Pick<State, "projects" | "currentId" | "tourDone" | "keymap" | "myStock" | "lang">> | undefined;
         const lang = LANGS.some((l) => l.id === saved?.lang) ? saved!.lang! : DEFAULT_LANG;
         const builtIn = getLang();
         applyLang(lang);
@@ -496,7 +591,8 @@ export const useStore = create<State>()(
         }
         const projects = Object.fromEntries(Object.entries(saved.projects).map(([id, p]) => [id, upgradeProject(p)]));
         const currentId = saved.currentId && projects[saved.currentId] ? saved.currentId : Object.keys(projects)[0];
-        return { ...current, projects, currentId, tourDone: !!saved.tourDone, keymap: saved.keymap ?? {}, lang };
+        const myStock = (Array.isArray(saved.myStock) ? saved.myStock : []).filter((x) => x && typeof x.id === "string");
+        return { ...current, projects, currentId, tourDone: !!saved.tourDone, keymap: saved.keymap ?? {}, myStock, lang };
       },
     },
   ),

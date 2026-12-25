@@ -34,6 +34,18 @@ export interface Part {
   grainLock: boolean;
   /** Ticked off in the workshop. */
   done: boolean;
+  /** The layer the part is grouped into, if any. */
+  layerId?: string;
+}
+
+/** A named group of parts, such as "Frame" or "Decking", that can be selected, hidden and folded as one. */
+export interface Layer {
+  id: string;
+  name: string;
+  /** Not drawn in the 3D view. Its parts still count in the cut list, plan and shopping list. */
+  hidden?: boolean;
+  /** Folded in the parts list. */
+  collapsed?: boolean;
 }
 
 /** How a material is treated. It sets the colour it is drawn in and what a store is searched for. */
@@ -93,6 +105,8 @@ export interface Project {
   id: string;
   name: string;
   parts: Part[];
+  /** Groups of parts, in the order they are listed. A part names its layer in `layerId`. */
+  layers: Layer[];
   stock: Stock[];
   /** Saw blade width, lost on every cut. */
   kerf: number;

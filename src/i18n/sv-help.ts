@@ -62,6 +62,8 @@ export const SV_HELP: Record<string, string> = {
   "Duplicate part": "Duplicera del",
   "Delete selected parts": "Ta bort markerade delar",
   "Select all parts": "Markera alla delar",
+  "Group selected parts into a layer": "Gruppera markerade delar i ett lager",
+  "Take selected parts out of their layer": "Ta ut markerade delar ur sitt lager",
   "Deselect": "Avmarkera",
   "Select next part": "Markera nästa del",
   "Select previous part": "Markera föregående del",

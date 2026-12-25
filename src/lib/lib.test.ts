@@ -10,7 +10,7 @@ import { packLinear, packSheets } from "./pack";
 import { decodeProject, encodeProject } from "./share";
 import { lineTotal, money, packsFor, shoppingLines, shoppingText, storeTotal } from "./shopping";
 import { snapPosition } from "./snap";
-import { defaultStock, emptyProject, finishColor, makePart, sanitizeProject, stockLabel } from "./stock";
+import { customLumber, defaultStock, emptyProject, finishColor, isBuiltInStock, makePart, sanitizeProject, stockLabel, visibleParts } from "./stock";
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
 import { buildBox, buildTable } from "./templates";
 
@@ -463,5 +463,46 @@ describe("rotating a part about its own axis", () => {
   it("comes back where it started", () => {
     const back = rotateAboutOwnAxis(rotateAboutOwnAxis(standing, 2, 45), 2, -45);
     back.forEach((v, i) => expect(v).toBeCloseTo(standing[i], 1));
+  });
+});
+
+describe("layers", () => {
+  const project = () => {
+    const p = emptyProject("Deck");
+    const board = p.stock[0];
+    p.layers = [{ id: "frame", name: "Frame" }, { id: "deck", name: "Decking", hidden: true }, { id: "empty", name: "Nothing in it" }];
+    p.parts = [
+      makePart(board, { id: "a", layerId: "frame" }),
+      makePart(board, { id: "b", layerId: "deck" }),
+      makePart(board, { id: "c" }),
+      makePart(board, { id: "d", layerId: "gone" }),
+    ];
+    return p;
+  };
+
+  it("leaves the parts of a hidden layer out of the view", () => {
+    expect(visibleParts(project()).map((p) => p.id)).toEqual(["a", "c", "d"]);
+  });
+
+  it("keeps layers through a save, without the empty ones or parts pointing nowhere", () => {
+    const saved = sanitizeProject(JSON.parse(JSON.stringify(project())))!;
+    expect(saved.layers).toEqual([{ id: "frame", name: "Frame" }, { id: "deck", name: "Decking", hidden: true }]);
+    expect(saved.parts.map((p) => p.layerId)).toEqual(["frame", "deck", undefined, undefined]);
+  });
+
+  it("reads a project saved before layers existed", () => {
+    const { layers: _none, ...old } = project();
+    expect(sanitizeProject(JSON.parse(JSON.stringify(old)))!.layers).toEqual([]);
+  });
+});
+
+describe("custom sizes", () => {
+  it("makes a board size that is the same in every project", () => {
+    const lath = customLumber(45, 25);
+    expect(lath).toMatchObject({ id: "c-45x25", kind: "lumber", name: "45 × 25", thickness: 45, width: 25 });
+    expect(lath.lengths.length).toBeGreaterThan(0);
+    expect(isBuiltInStock(lath.id)).toBe(false);
+    expect(isBuiltInStock("l-45x95")).toBe(true);
+    expect(defaultSearch(lath)).toBe("regel 45x25");
   });
 });

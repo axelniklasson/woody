@@ -501,6 +501,15 @@ a.btn {
   gap: 8px;
 }
 
+.custom-size {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
 .add-row select {
   flex: 1;
   min-width: 0;
@@ -560,6 +569,112 @@ a.btn {
 .list-head .btn {
   min-height: 28px;
   padding: 3px 10px;
+}
+
+/* ---------- Layers ---------- */
+
+.layer + .layer,
+.layer + .part-list,
+.layer-rest {
+  margin-top: 6px;
+}
+
+.layer-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  border-radius: 6px;
+}
+
+.layer-head.on {
+  background: var(--accent-soft);
+}
+
+.layer-head .fold svg {
+  transition: transform 0.12s ease;
+}
+
+.layer-head .fold.closed svg {
+  transform: rotate(-90deg);
+}
+
+.layer-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-weight: 550;
+  text-align: left;
+}
+
+.layer-name .part-name {
+  flex: 0 1 auto;
+}
+
+.layer-name .count {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.layer-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--raised);
+  font-weight: 550;
+}
+
+/* The pencil stays out of the way until the layer is pointed at, focused or selected. */
+.layer-head .quiet {
+  opacity: 0;
+}
+
+.layer-head:hover .quiet,
+.layer-head.on .quiet,
+.layer-head .quiet:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .layer-head .quiet {
+    opacity: 1;
+  }
+}
+
+.layer-head .icon-btn {
+  flex: none;
+  color: var(--muted);
+}
+
+.layer .part-list {
+  padding-left: 14px;
+}
+
+.layer.is-hidden .layer-name,
+.layer.is-hidden .part-list {
+  opacity: 0.45;
+}
+
+.layer-rest {
+  margin: 6px 0 0;
+  padding: 8px 8px 2px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.icon-btn.danger {
+  color: var(--danger);
 }
 
 .row-check {

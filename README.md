@@ -22,6 +22,16 @@ computer, in Swedish (the default) and English.
   view or in the parts list (or use **Select several** on a phone) to select
   more than one. Drag any of them to move them all, `⌘` / `Ctrl`-drag to copy
   them all, and delete them together. `⌘A` / `Ctrl+A` selects everything.
+  With several selected, `⌥` / `Alt`-drag copies them and lifts the copy
+  straight up, for a second tier.
+- **Layers.** Group the selected parts into a layer (`⌘G` / `Ctrl+G`, or
+  **Group** in the parts list). A layer can be renamed, folded, selected as a
+  whole by its name and hidden from the 3D view; hidden parts still count in
+  the cut list, the plan and the shopping list. Move parts between layers
+  from the inspector.
+- **Sizes of your own.** Pick **Custom size…** when adding a part to type in a
+  board size that is not in the list, such as 45 × 25. It joins the project's
+  materials, and can be kept so every new project starts with it.
 - **Finishes.** Each material is untreated, pressure-treated (green or
   brown) or painted. The finish colours it in the 3D view, the cutting
   diagrams and the plan, and treated wood is searched for by that name in the
