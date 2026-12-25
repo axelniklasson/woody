@@ -17,7 +17,7 @@ const SQUARE: EndCut = { miter: 0, bevel: 0 };
 /** Battens across the rafters are about this far apart. */
 const BATTEN_SPACING = 600;
 /** Posts stand no further apart than this. */
-const POST_SPAN = 2400;
+export const POST_SPAN = 2400;
 
 const plus = (a: Vec3, b: Vec3, scale = 1): Vec3 => [a[0] + b[0] * scale, a[1] + b[1] * scale, a[2] + b[2] * scale];
 const neg = (a: Vec3): Vec3 => [-a[0], -a[1], -a[2]];
@@ -46,18 +46,31 @@ function member(stock: Stock, name: string, centre: Vec3, along: Vec3, across: V
 
 /**
  * Square-cut timber from one point to another. A run longer than the stock comes in
- * is made of equal lengths end to end.
+ * is made of lengths end to end: equal ones, or, given `supports` (distances from
+ * `from` to what carries it), as long as the stock allows with every joint on a support.
  */
-function run(stock: Stock, name: string, from: Vec3, to: Vec3, across: Vec3): Part[] {
+function run(stock: Stock, name: string, from: Vec3, to: Vec3, across: Vec3, supports?: number[]): Part[] {
   const span: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   const length = Math.hypot(...span);
   if (length < 1) return [];
-  const pieces = Math.max(1, Math.ceil(length / Math.max(...stock.lengths)));
-  return Array.from({ length: pieces }, (_, i) => member(stock, name, plus(from, span, (i + 0.5) / pieces), span, across, length / pieces));
+  const longest = Math.max(...stock.lengths);
+  const cuts = [0];
+  if (supports) {
+    for (let at = 0; length - at > longest; ) {
+      const next = Math.max(...supports.filter((support) => support > at + 1 && support <= at + longest));
+      at = Number.isFinite(next) ? next : at + longest;
+      cuts.push(at);
+    }
+  } else {
+    const pieces = Math.ceil(length / longest);
+    for (let i = 1; i < pieces; i++) cuts.push((i * length) / pieces);
+  }
+  cuts.push(length);
+  return cuts.slice(1).map((cut, i) => member(stock, name, plus(from, span, (cuts[i] + cut) / 2 / length), span, across, cut - cuts[i]));
 }
 
 /** Evenly spaced positions from `-reach` to `reach`, no further apart than `spacing`. */
-function spread(reach: number, spacing: number): number[] {
+export function spread(reach: number, spacing: number): number[] {
   const count = Math.max(2, Math.ceil((2 * reach) / spacing) + 1);
   return Array.from({ length: count }, (_, i) => -reach + (i * 2 * reach) / (count - 1));
 }
@@ -84,9 +97,15 @@ interface WallSpec {
   /** Centre to centre between studs. */
   spacing: number;
   opening?: Opening | null;
+  /** Where rafters and the like bear on the top plate, along the wall from its middle: each gets a stud under it. */
+  loads?: number[];
 }
 
-/** A stud wall: plates top and bottom, studs between them, and a framed opening for a door. */
+/**
+ * A stud wall: plates top and bottom with studs between them, one under every load.
+ * A door is framed the way a carpenter does it: a header across, resting on a short
+ * stud each side, with a full-height stud outside each of those.
+ */
 function wall(o: WallSpec): Part[] {
   const thick = o.stock.thickness;
   const half = o.length / 2;
@@ -95,12 +114,12 @@ function wall(o: WallSpec): Part[] {
   const stud = (name: string, u: number, from: number, to: number) => (to - from < 60 ? [] : [member(o.stock, name, at(u, (from + to) / 2), Y, o.out, to - from)]);
   const parts: Part[] = [];
 
-  // A door is framed by a stud each side, standing on the bottom plate, with a header across.
   const headerHeight = o.headerStock ? o.headerStock.width : thick;
+  // The clear opening; three studs' room is kept at each end of the wall.
   const door = o.opening
     ? {
-        from: Math.max(-half + 2 * thick, o.opening.centre - o.opening.width / 2),
-        to: Math.min(half - 2 * thick, o.opening.centre + o.opening.width / 2),
+        from: Math.max(-half + 3 * thick, o.opening.centre - o.opening.width / 2),
+        to: Math.min(half - 3 * thick, o.opening.centre + o.opening.width / 2),
         top: Math.min(o.opening.height, o.height - thick - headerHeight),
       }
     : null;
@@ -110,26 +129,45 @@ function wall(o: WallSpec): Part[] {
   } else {
     parts.push(...plate(t("Bottom plate"), -half, half, thick / 2));
   }
-  parts.push(...plate(t("Top plate"), -half, half, o.height - thick / 2));
+  const top = plate(t("Top plate"), -half, half, o.height - thick / 2);
+  parts.push(...top);
+  // Where two lengths of top plate meet, a stud goes under the joint.
+  const joints = top.slice(1).map((_, i) => -half + ((i + 1) * o.length) / top.length);
+
+  const full: number[] = [];
+  const short: number[] = [];
+  const clear = (taken: number[], u: number) => taken.every((other) => Math.abs(other - u) >= thick);
+  const place = (u: number) => {
+    if (!door || u <= door.from - 2 * thick || u >= door.to + 2 * thick) {
+      if (!clear(full, u)) return;
+      full.push(u);
+      parts.push(...stud(t("Stud"), u, thick, o.height - thick));
+    } else if (u >= door.from - thick / 2 && u <= door.to + thick / 2) {
+      // Over the door the studs carry on as short ones, from the header up.
+      const within = Math.min(door.to + thick / 2, Math.max(door.from - thick / 2, u));
+      if (!clear(short, within)) return;
+      short.push(within);
+      parts.push(...stud(t("Cripple stud"), within, door.top + headerHeight, o.height - thick));
+    }
+  };
 
   const ends = [-half + thick / 2, half - thick / 2];
-  const between: number[] = [];
-  for (let u = ends[0] + o.spacing; u < ends[1] - thick - 100; u += o.spacing) between.push(u);
-  for (const u of [...ends, ...between]) {
-    const inDoor = door && u + thick / 2 > door.from - thick && u - thick / 2 < door.to + thick;
-    if (!inDoor) parts.push(...stud(t("Stud"), u, thick, o.height - thick));
-    // Over the door the studs carry on as short ones, from the header up.
-    else if (door && u - thick / 2 >= door.from && u + thick / 2 <= door.to) parts.push(...stud(t("Cripple stud"), u, door.top + headerHeight, o.height - thick));
-  }
+  ends.forEach(place);
   if (door) {
-    parts.push(...stud(t("Stud"), door.from - thick / 2, thick, o.height - thick), ...stud(t("Stud"), door.to + thick / 2, thick, o.height - thick));
+    for (const [edge, side] of [[door.from, -1], [door.to, 1]] as const) {
+      place(edge + side * 1.5 * thick);
+      parts.push(...stud(t("Jack stud"), edge + (side * thick) / 2, thick, door.top));
+    }
+    const span: [number, number] = [door.from - thick, door.to + thick];
     if (o.headerStock) {
       const flush = (o.stock.width - o.headerStock.thickness) / 2;
-      parts.push(...run(o.headerStock, t("Header"), at(door.from, door.top + headerHeight / 2, flush), at(door.to, door.top + headerHeight / 2, flush), Y));
+      parts.push(...run(o.headerStock, t("Header"), at(span[0], door.top + headerHeight / 2, flush), at(span[1], door.top + headerHeight / 2, flush), Y));
     } else {
-      parts.push(...plate(t("Header"), door.from, door.to, door.top + thick / 2));
+      parts.push(...plate(t("Header"), span[0], span[1], door.top + thick / 2));
     }
   }
+  for (let u = ends[0] + o.spacing; u < ends[1] - thick - 100; u += o.spacing) place(u);
+  [...(o.loads ?? []), ...joints].forEach(place);
   return parts;
 }
 
@@ -236,6 +274,11 @@ interface SlopeSpec {
   rake: number;
 }
 
+/** Where the rafters stand along the roof: one flush with each end and the rest evenly between. */
+function rafterPositions(o: { rafterStock: Stock; length: number; spacing: number }): number[] {
+  return spread(o.length / 2 - o.rafterStock.thickness / 2, o.spacing);
+}
+
 /**
  * One roof slope: rafters on edge with both ends cut plumb, and battens across them.
  * Returns the parts with the height of the middle of the rafters' top end, for a ridge board to meet.
@@ -251,8 +294,8 @@ function slope(o: SlopeSpec): { parts: Part[]; headHeight: number } {
   const edge = Math.abs(o.head - o.eave) / Math.cos(angle);
   const length = edge + deep * tan;
   const parts: Part[] = [];
-  const reach = o.length / 2 - o.rafterStock.thickness / 2;
-  for (const x of spread(reach, o.spacing)) {
+  const rafters = rafterPositions(o);
+  for (const x of rafters) {
     const foot: Vec3 = [x, underside(o.eave), o.eave];
     parts.push(
       member(o.rafterStock, t("Rafter"), plus(plus(foot, along, length / 2), above, deep / 2), along, above, length, {
@@ -270,7 +313,9 @@ function slope(o: SlopeSpec): { parts: Part[]; headHeight: number } {
     const start = plus(plus([0, underside(o.eave), o.eave], above, deep), along, deep * tan);
     for (let i = 0; i < rows; i++) {
       const centre = plus(plus(start, along, first + (i * (last - first)) / (rows - 1)), above, batten.thickness / 2);
-      parts.push(...run(batten, t("Batten"), plus(centre, X, -(o.length / 2 + o.rake)), plus(centre, X, o.length / 2 + o.rake), along));
+      // Lengths of batten meet on a rafter.
+      const reach = o.length / 2 + o.rake;
+      parts.push(...run(batten, t("Batten"), plus(centre, X, -reach), plus(centre, X, reach), along, rafters.map((x) => x + reach)));
     }
   }
   return { parts, headHeight: underside(o.head) + deep / Math.cos(angle) / 2 };
@@ -285,8 +330,12 @@ interface RoofSpec {
   overhang: number;
 }
 
-/** A pitched roof with a ridge along X: `span` is outside to outside of the walls it sits on, `height` their top. */
-function gableRoof(o: RoofSpec & { span: number; height: number }): Part[] {
+/**
+ * A pitched roof with a ridge along X: `span` is outside to outside of the walls it sits on, `height` their top.
+ * A tie beam beside each pair of rafters keeps them from pushing the walls apart; with `endTies` off
+ * the end pairs go without, for a building whose end walls do that job.
+ */
+function gableRoof(o: RoofSpec & { span: number; height: number; endTies: boolean }): Part[] {
   const ridge = o.rafterStock;
   const parts: Part[] = [];
   let top = 0;
@@ -297,6 +346,13 @@ function gableRoof(o: RoofSpec & { span: number; height: number }): Part[] {
     top = side.headHeight;
   }
   parts.push(...run(ridge, t("Ridge board"), [-o.length / 2, top, 0], [o.length / 2, top, 0], Y));
+  const rafters = rafterPositions(o);
+  rafters.forEach((x, i) => {
+    if (!o.endTies && (i === 0 || i === rafters.length - 1)) return;
+    // On the side of the rafter that faces the middle of the roof, resting on the walls.
+    const beside = x + (x > 0 ? -1 : 1) * ridge.thickness;
+    parts.push(member(ridge, t("Tie beam"), [beside, o.height + ridge.width / 2, 0], Z, Y, o.span));
+  });
   return parts;
 }
 
@@ -321,7 +377,7 @@ export function buildRoof(o: RoofOptions): Part[] {
   const tan = Math.tan(o.pitch * RAD);
   // Never below the floor: the eaves hang lower than the top of the walls.
   const height = Math.max(o.height, o.overhang * tan);
-  if (o.kind === "gable") return gableRoof({ ...o, height });
+  if (o.kind === "gable") return gableRoof({ ...o, height, endTies: true });
   return leanToRoof({ ...o, low: { y: height, z: -o.span / 2 }, high: { y: height + o.span * tan, z: o.span / 2 } });
 }
 
@@ -352,7 +408,8 @@ export function buildShelter(o: ShelterOptions): Part[] {
   for (const row of rows) {
     for (const x of columns) parts.push(member(post, t("Post"), [x, (row.top - beam.width) / 2, row.z], Y, Z, row.top - beam.width));
     const y = row.top - beam.width / 2;
-    parts.push(...run(beam, t("Beam"), [-o.length / 2, y, row.z], [o.length / 2, y, row.z], Y));
+    // Lengths of beam meet over a post.
+    parts.push(...run(beam, t("Beam"), [-o.length / 2, y, row.z], [o.length / 2, y, row.z], Y, columns.map((x) => x + o.length / 2)));
   }
 
   if (o.railStock) {
@@ -448,16 +505,21 @@ export function buildCabin(o: CabinOptions): Part[] {
   const common = { stock: stud, headerStock: o.rafterStock, spacing: o.studSpacing };
   const eaveZ = o.depth / 2 - deep / 2;
   const endX = o.length / 2 - deep / 2;
+  // The rafters bear on the long walls, and the gable studs on the end walls: a stud goes under each.
+  const rafters = rafterPositions(o);
+  const within = o.depth / 2 - deep - stud.thickness / 2;
+  const rake: number[] = [];
+  for (let z = o.studSpacing / 2; z <= within; z += o.studSpacing) rake.push(-z, z);
   parts.push(
-    ...wall({ ...common, base: [0, base.top, eaveZ], along: X, out: Z, length: o.length, height: front, opening: opening("front") }),
-    ...wall({ ...common, base: [0, base.top, -eaveZ], along: X, out: neg(Z), length: o.length, height: low }),
-    ...wall({ ...common, base: [endX, base.top, 0], along: Z, out: X, length: o.depth - 2 * deep, height: low, opening: opening("end") }),
-    ...wall({ ...common, base: [-endX, base.top, 0], along: Z, out: neg(X), length: o.depth - 2 * deep, height: low }),
+    ...wall({ ...common, base: [0, base.top, eaveZ], along: X, out: Z, length: o.length, height: front, opening: opening("front"), loads: rafters }),
+    ...wall({ ...common, base: [0, base.top, -eaveZ], along: X, out: neg(Z), length: o.length, height: low, loads: rafters }),
+    ...wall({ ...common, base: [endX, base.top, 0], along: Z, out: X, length: o.depth - 2 * deep, height: low, opening: opening("end"), loads: rake }),
+    ...wall({ ...common, base: [-endX, base.top, 0], along: Z, out: neg(X), length: o.depth - 2 * deep, height: low, loads: rake }),
   );
 
   const gable = o.kind === "gable";
   if (gable) {
-    parts.push(...gableRoof({ ...o, span: o.depth, height: base.top + low }));
+    parts.push(...gableRoof({ ...o, span: o.depth, height: base.top + low, endTies: false }));
   } else {
     parts.push(
       ...leanToRoof({ ...o, low: { y: base.top + low, z: -o.depth / 2 }, high: { y: base.top + front, z: o.depth / 2 - deep }, overhangHigh: o.overhang + deep }),
@@ -465,9 +527,6 @@ export function buildCabin(o: CabinOptions): Part[] {
   }
 
   // The triangle between each end wall and the roof is filled with studs, set out from the middle.
-  const within = o.depth / 2 - deep - stud.thickness / 2;
-  const at: number[] = [];
-  for (let z = o.studSpacing / 2; z <= within; z += o.studSpacing) at.push(-z, z);
   for (const side of [-1, 1]) {
     parts.push(
       ...rakeStuds({
@@ -475,7 +534,7 @@ export function buildCabin(o: CabinOptions): Part[] {
         x: side * endX,
         out: [side, 0, 0],
         from: base.top + low,
-        at,
+        at: rake,
         pitch: o.pitch,
         underside: (z) => base.top + low + (gable ? o.depth / 2 - Math.abs(z) : z + o.depth / 2) * tan,
         rising: (z) => (gable && z > 0 ? -1 : 1),

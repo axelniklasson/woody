@@ -14,6 +14,7 @@ import { customLumber, defaultStock, emptyProject, finishColor, isBuiltInStock, 
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
 import { buildBox, buildTable } from "./templates";
 import { buildCabin, buildRoof, buildShelter } from "./buildings";
+import { checkCabin, checkRoof, checkShelter, type Check, type Loading } from "./structure";
 
 // The assertions below are written against the English text.
 setLang("en");
@@ -124,6 +125,9 @@ describe("buildings", () => {
     // Rafters at 600 centres along 3600, on both sides of one ridge board.
     expect(count(parts, "Rafter")).toBe(14);
     expect(count(parts, "Ridge board")).toBe(1);
+    // A tie beam from wall to wall beside every pair, so the rafters cannot push the walls apart.
+    const ties = parts.filter((p) => p.name === "Tie beam");
+    expect(ties.map((p) => p.length)).toEqual(Array(7).fill(3000));
     const rafter = parts.find((p) => p.name === "Rafter")!;
     expect([Math.abs(rafter.startCut.miter), Math.abs(rafter.endCut.miter)]).toEqual([22, 22]);
     // The eaves reach 300 past the walls, measured level.
@@ -166,8 +170,10 @@ describe("buildings", () => {
     expect(b.max[1] - b.min[1]).toBeCloseTo(2100);
     // The bottom plate stops either side of the door, with a header over it.
     const header = parts.find((p) => p.name === "Header")!;
-    expect(header.length).toBeCloseTo(900);
+    // It reaches a stud's thickness past the opening each side, onto the jack studs that carry it.
+    expect(header.length).toBeCloseTo(900 + 2 * 45);
     expect(header.position[1] - 145 / 2 - b.min[1]).toBeCloseTo(1900);
+    expect(parts.filter((p) => p.name === "Jack stud").map((p) => [Math.abs(p.position[0]), p.length])).toEqual([[472.5, 1855], [472.5, 1855]]);
     expect(parts.some((p) => p.name === "Bottom plate" && Math.abs(p.position[0]) < 450 && p.position[2] > 1000)).toBe(false);
     // Gable studs are cut to the roof pitch at the top.
     const gable = parts.filter((p) => p.name === "Gable stud");
@@ -180,7 +186,7 @@ describe("buildings", () => {
     sound(parts);
     expect(count(parts, "Joist")).toBe(0);
     const header = parts.find((p) => p.name === "Header")!;
-    expect(header.length).toBeCloseTo(2500);
+    expect(header.length).toBeCloseTo(2500 + 2 * 45);
     expect(header.position[0]).toBeGreaterThan(2800);
     // 6 m of plate is more than the timber comes in, so it is made of two lengths.
     expect(parts.filter((p) => p.name === "Top plate" && p.length === 3000)).toHaveLength(4);
@@ -200,6 +206,140 @@ describe("buildings", () => {
     expect(slats.sort((a, b) => a - b)).toEqual([500, 1000]);
     // Too shallow to stand in front of two: only the upper bench, on its six legs.
     expect(count(buildCabin({ ...cabin, depth: 1400, benches: { frameStock: byId("l-45x70"), slatStock: byId("l-22x95") } }), "Bench leg")).toBe(6);
+  });
+});
+
+describe("load paths", () => {
+  const roof = { rafterStock: byId("l-45x145"), battenStock: byId("l-22x95"), spacing: 1200, pitch: 22, overhang: 300 };
+  const near = (parts: Part[], name: string, axis: 0 | 2, at: number) => parts.some((p) => p.name === name && Math.abs(p.position[axis] - at) < 45);
+
+  it("puts a stud under every rafter, whatever the two spacings", () => {
+    const parts = buildCabin({ ...roof, kind: "gable", length: 4000, depth: 3000, wallHeight: 2400, studSpacing: 600, studStock: byId("l-45x95"), door: null, floor: null, benches: null });
+    for (const side of [-1, 1]) {
+      const wall = parts.filter((p) => p.name === "Stud" && Math.sign(p.position[2]) === side && Math.abs(p.position[2]) > 1400);
+      for (const rafter of parts.filter((p) => p.name === "Rafter")) expect(near(wall, "Stud", 0, rafter.position[0])).toBe(true);
+    }
+    // The end walls tie the long walls together, so only the pairs between them get a tie beam.
+    expect(parts.filter((p) => p.name === "Tie beam")).toHaveLength(parts.filter((p) => p.name === "Rafter").length / 2 - 2);
+    expect(findOverlaps(parts).size).toBe(0);
+  });
+
+  it("joins long timber only where something carries the joint", () => {
+    const shelter = buildShelter({ ...roof, pitch: 6, spacing: 600, length: 5400, depth: 3200, height: 2300, postStock: customLumber(95, 95), beamStock: byId("l-45x145"), railStock: null });
+    const beams = shelter.filter((p) => p.name === "Beam");
+    expect(beams).toHaveLength(4);
+    for (const beam of beams) {
+      const joint = beam.position[0] + (beam.position[0] < 0 ? 1 : -1) * (beam.length / 2);
+      expect(near(shelter, "Post", 0, joint)).toBe(true);
+    }
+    const battens = shelter.filter((p) => p.name === "Batten");
+    expect(battens.length).toBeGreaterThan(6);
+    for (const batten of battens.filter((p) => p.position[0] < 0)) expect(near(shelter, "Rafter", 0, batten.position[0] + batten.length / 2)).toBe(true);
+    // 6 m of top plate comes in two lengths, with a stud under where they meet.
+    const garage = buildCabin({ ...roof, kind: "gable", length: 6000, depth: 3600, wallHeight: 2400, studSpacing: 600, studStock: byId("l-45x145"), door: null, floor: null, benches: null });
+    expect(near(garage.filter((p) => p.position[2] > 1700), "Stud", 0, 0)).toBe(true);
+  });
+});
+
+describe("load check", () => {
+  const stout = customLumber(45, 195);
+  const roof = { rafterStock: byId("l-45x145"), battenStock: byId("l-22x95"), spacing: 1200, pitch: 22, overhang: 300 };
+  const garage = { ...roof, kind: "gable" as const, overhang: 400, length: 6000, depth: 3600, wallHeight: 2400, studSpacing: 600, studStock: byId("l-45x145"), door: { wall: "end" as const, width: 2500, height: 2100 }, floor: null, benches: null };
+  const shed = { ...roof, kind: "gable" as const, pitch: 27, spacing: 600, length: 3000, depth: 2400, wallHeight: 2100, studSpacing: 600, studStock: byId("l-45x95"), door: { wall: "front" as const, width: 900, height: 1900 }, floor: { joistStock: byId("l-45x145"), panelStock: byId("s-ply18") }, benches: null };
+  const carport = { ...roof, pitch: 6, spacing: 600, length: 5400, depth: 3200, height: 2300, postStock: customLumber(95, 95), beamStock: stout, rafterStock: stout, railStock: null };
+  const light = { snow: 2, roofing: "light" as const };
+  const named = (checks: Check[], name: string) => checks.find((c) => c.name === name)!;
+
+  it("matches a rafter worked out by hand", () => {
+    // 45 x 145 at 1200 centres spanning 1777.5 mm level, pitch 22, snow zone 2 under a light roof.
+    const cos = Math.cos((22 * Math.PI) / 180);
+    const dead = (0.3 / cos) * 1.2 + (0.045 * 0.145 * 420 * 9.81) / 1000 / cos; // kN/m: roofing, and the rafter itself
+    const snow = 0.8 * 2 * 1.2;
+    const moment = ((1.35 * dead + 1.5 * snow) * 1.7775 ** 2) / 8; // kNm
+    const stress = (moment * 1e6) / ((45 * 145 ** 2) / 6); // MPa
+    const rafters = named(checkCabin(garage, light), "Rafters");
+    expect(rafters.mode).toBe("bending");
+    expect(rafters.use).toBeCloseTo(stress / ((0.8 * 24) / 1.3), 6);
+    expect(rafters.use).toBeCloseTo(0.58, 2);
+    expect(rafters.advice).toBeUndefined();
+  });
+
+  it("matches a floor joist's sag worked out by hand", () => {
+    // 45 x 145 at 600 centres spanning 2310 mm under 0.3 dead and 2.0 live, with creep.
+    const self = 45 * 145 * 420 * 9.81e-9; // N/mm
+    const creeping = (0.3 * 0.6 + self) * 1.8 + 2 * 0.6 * (1 + 0.3 * 0.8);
+    const sag = (5 * creeping * 2310 ** 4) / (384 * 11000 * ((45 * 145 ** 3) / 12));
+    const joists = named(checkCabin(shed, light), "Floor joists");
+    expect(joists.mode).toBe("sag");
+    expect(joists.use).toBeCloseTo(sag / (2310 / 300), 6);
+    expect(sag).toBeCloseTo(5.5, 1);
+  });
+
+  it("passes the templates as they come, in snow zone 2 under a light roof", () => {
+    const sauna = { ...shed, kind: "lean" as const, pitch: 8, overhang: 200, length: 2400, depth: 2000, door: { wall: "front" as const, width: 700, height: 1900 } };
+    const bikeShed = { ...carport, pitch: 10, overhang: 200, length: 3000, depth: 2000, height: 2000, rafterStock: byId("l-45x95"), beamStock: byId("l-45x145") };
+    const all = [
+      checkCabin(shed, light),
+      checkCabin({ ...garage, rafterStock: stout }, light),
+      checkCabin(sauna, light),
+      checkShelter(bikeShed, light),
+      checkShelter(carport, light),
+      checkRoof({ ...roof, kind: "gable", pitch: 27, spacing: 600, length: 3600, span: 3000, height: 0 }, light),
+    ];
+    expect(all.flat().filter((c) => c.use > 1).map((c) => c.name)).toEqual([]);
+    expect(all.map((checks) => checks.map((c) => c.name))).toEqual([
+      ["Rafters", "Tie beams", "Studs", "Header over the door", "Floor joists"],
+      ["Rafters", "Tie beams", "Studs", "Header over the door"],
+      ["Rafters", "Studs", "Header over the door", "Floor joists"],
+      ["Rafters", "Beams", "Posts"],
+      ["Rafters", "Beams", "Posts"],
+      ["Rafters", "Tie beams"],
+    ]);
+  });
+
+  it("asks for more timber as the load grows", () => {
+    const use = (loading: Loading) => named(checkCabin(garage, loading), "Rafters").use;
+    expect(use({ snow: 3.5, roofing: "light" })).toBeGreaterThan(use(light));
+    expect(use({ snow: 2, roofing: "tiles" })).toBeGreaterThan(use(light));
+    // A steep roof sheds snow: above 30 degrees the snow on it thins out.
+    const steep = (pitch: number) => named(checkRoof({ ...roof, kind: "lean", pitch, length: 3600, span: 3000, height: 0 }, { snow: 5.5, roofing: "light" }), "Rafters").use;
+    expect(steep(45)).toBeLessThan(steep(30));
+
+    // The garage door's header in 45 x 145 sags too much; the next size up does it.
+    const header = named(checkCabin(garage, light), "Header over the door");
+    expect(header.use).toBeGreaterThan(1);
+    expect(header.mode).toBe("sag");
+    expect(header.advice).toContain("45 × 170");
+    // Rafters at 900 across a 3.1 m carport want deeper timber.
+    const rafters = named(checkShelter({ ...carport, spacing: 900, rafterStock: byId("l-45x145") }, light), "Rafters");
+    expect(rafters.use).toBeGreaterThan(1);
+    expect(rafters.advice).toContain("45 × 195");
+    // Under heavy snow the carport's beams crush on their posts whatever their depth.
+    const beams = named(checkShelter(carport, { snow: 5.5, roofing: "tiles" }), "Beams");
+    expect(beams.mode).toBe("crushing");
+    expect(beams.advice).toContain("glulam");
+  });
+
+  it("works out the pull in a pitched roof's tie beams", () => {
+    const ties = named(checkCabin(garage, light), "Tie beams");
+    // Load per metre of rafter, times a quarter of the width over the rise.
+    expect(ties.note).toContain("7.7 kN");
+    expect(ties.note).toContain("10 screws");
+    expect(ties.use).toBeCloseTo(10 / 24);
+    // A nearly flat pitched roof pushes its walls apart harder than screws can hold.
+    const flat = named(checkRoof({ ...roof, kind: "gable", pitch: 5, length: 3600, span: 3600, height: 0 }, light), "Tie beams");
+    expect(flat.mode).toBe("fixing");
+    expect(flat.use).toBeGreaterThan(1);
+    expect(flat.advice).toContain("steeper");
+    // A single slope does not push outwards at all.
+    expect(checkRoof({ ...roof, kind: "lean", length: 3600, span: 3000, height: 0 }, light).map((c) => c.name)).toEqual(["Rafters"]);
+  });
+
+  it("checks slender posts and studs for buckling", () => {
+    const tall = named(checkShelter({ ...carport, height: 4500, postStock: byId("l-45x95") }, light), "Posts");
+    expect(tall.mode).toBe("buckling");
+    expect(tall.use).toBeGreaterThan(1);
+    expect(named(checkShelter(carport, light), "Posts").use).toBeLessThan(0.5);
   });
 });
 

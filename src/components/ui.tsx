@@ -143,6 +143,7 @@ const ICONS = {
   pencil: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
   layers: "M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5",
   alert: "M12 4l9 16H3zM12 10v4M12 17v.5",
+  check: "M5 12.5l4.5 4.5L19 7.5",
   down: "M12 4v12M7 11l5 5 5-5M5 20h14",
   flip: "M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7",
   search: "M11 4a7 7 0 100 14 7 7 0 000-14zM16.5 16.5L21 21",

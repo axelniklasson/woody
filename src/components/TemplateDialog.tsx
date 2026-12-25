@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Part, Stock } from "../types";
 import { t } from "../i18n";
 import { buildCabin, buildRoof, buildShelter, type RoofKind } from "../lib/buildings";
 import { customLumber, stockLabel } from "../lib/stock";
+import { checkCabin, checkRoof, checkShelter, DEFAULT_LOADING, SNOW_LOADS, type Check, type Loading, type Mode, type Roofing } from "../lib/structure";
 import { buildBox, buildTable } from "../lib/templates";
 import { useProject, useStore } from "../store";
-import { Modal, NumberField } from "./ui";
+import { drawTemplateImage, templateImage } from "./templateImages";
+import { fmt, Icon, Modal, NumberField } from "./ui";
 
 type CabinKind = "shed" | "garage" | "sauna";
 type ShelterKind = "bikeShed" | "carport";
@@ -60,8 +62,8 @@ interface RoofForm {
   batten: string;
 }
 
-/** A result to add, or why the measurements do not work. */
-type Outcome = { parts: () => Part[] } | { problem: string };
+/** A result to add, with how its timber stands up to the loads if it is a building; or why the measurements do not work. */
+type Outcome = { parts: () => Part[]; checks?: (loading: Loading) => Check[] } | { problem: string };
 
 export function TemplateDialog() {
   const project = useProject();
@@ -70,11 +72,14 @@ export function TemplateDialog() {
   const addParts = useStore((s) => s.addParts);
   const lumber = project.stock.filter((s) => s.kind === "lumber");
   const sheets = project.stock.filter((s) => s.kind === "sheet");
-  // Posts want something stouter than studs: offered here, and added to the project if used.
-  const extra = [customLumber(95, 95)].filter((made) => !lumber.some((s) => s.thickness === made.thickness && s.width === made.width));
-  const posts = [...lumber, ...extra];
+  // Buildings want stouter timber than furniture: offered here, and added to the project if used.
+  const extra = [customLumber(95, 95), customLumber(45, 170), customLumber(45, 195), customLumber(45, 220)].filter(
+    (made) => !lumber.some((s) => s.thickness === made.thickness && s.width === made.width),
+  );
+  const timber = [...lumber, ...extra];
   const pick = (list: Stock[], id: string) => list.find((s) => s.id === id) ?? list[0] ?? project.stock[0];
   const id = (stockId: string) => pick(lumber, stockId).id;
+  const stout = (thickness: number, width: number) => timber.find((s) => s.thickness === thickness && s.width === width)!.id;
   const sheet = (stockId: string) => (sheets.length ? pick(sheets, stockId).id : "");
 
   const [kind, setKind] = useState<Kind>("table");
@@ -90,24 +95,25 @@ export function TemplateDialog() {
     const common = { studSpacing: 600, stud: id("l-45x95"), rafter: id("l-45x145"), batten: id("l-22x95"), joist: id("l-45x145"), panel: sheet("s-ply18"), benchFrame: "", benchSlat: id("l-22x95") };
     return {
       shed: { ...common, length: 3000, depth: 2400, wallHeight: 2100, roof: "gable", pitch: 27, overhang: 300, door: "front", doorWidth: 900, doorHeight: 1900, rafterSpacing: 600 },
-      garage: { ...common, length: 6000, depth: 3600, wallHeight: 2400, roof: "gable", pitch: 22, overhang: 400, door: "end", doorWidth: 2500, doorHeight: 2100, rafterSpacing: 1200, stud: id("l-45x145"), joist: "" },
+      garage: { ...common, length: 6000, depth: 3600, wallHeight: 2400, roof: "gable", pitch: 22, overhang: 400, door: "end", doorWidth: 2500, doorHeight: 2100, rafterSpacing: 1200, stud: id("l-45x145"), rafter: stout(45, 195), joist: "" },
       sauna: { ...common, length: 2400, depth: 2000, wallHeight: 2100, roof: "lean", pitch: 8, overhang: 200, door: "front", doorWidth: 700, doorHeight: 1900, rafterSpacing: 600, benchFrame: id("l-45x70") },
     };
   });
   const [shelters, setShelters] = useState<Record<ShelterKind, ShelterForm>>(() => {
-    const common = { post: pick(posts, "c-95x95").id, beam: id("l-45x145"), batten: id("l-22x95") };
+    const common = { post: stout(95, 95), beam: id("l-45x145"), batten: id("l-22x95") };
     return {
       bikeShed: { ...common, length: 3000, depth: 2000, height: 2000, pitch: 10, overhang: 200, rafterSpacing: 600, rafter: id("l-45x95"), rail: id("l-45x70") },
-      carport: { ...common, length: 5400, depth: 3200, height: 2300, pitch: 6, overhang: 300, rafterSpacing: 900, rafter: id("l-45x145"), rail: "" },
+      carport: { ...common, length: 5400, depth: 3200, height: 2300, pitch: 6, overhang: 300, rafterSpacing: 600, rafter: stout(45, 195), beam: stout(45, 195), rail: "" },
     };
   });
+  const [loading, setLoading] = useState<Loading>(DEFAULT_LOADING);
   const [roof, setRoof] = useState<RoofForm>({ kind: "gable", length: 3600, span: 3000, pitch: 27, overhang: 300, rafterSpacing: 600, rafter: id("l-45x145"), batten: id("l-22x95") });
 
   const byId = (stockId: string) => [...project.stock, ...extra].find((s) => s.id === stockId) ?? project.stock[0];
   const orNone = (stockId: string) => (stockId ? byId(stockId) : null);
   const boxSide = byId(box.side);
 
-  const outcome = (): Outcome => {
+  const outcome = (kind: Kind): Outcome => {
     if (kind === "table") {
       const legStock = byId(table.leg);
       const tooSmall =
@@ -135,25 +141,21 @@ export function TemplateDialog() {
       };
     }
     if (kind === "roof") {
-      return {
-        parts: () =>
-          buildRoof({
-            kind: roof.kind, length: roof.length, span: roof.span, height: 0, pitch: roof.pitch, overhang: roof.overhang,
-            spacing: roof.rafterSpacing, rafterStock: byId(roof.rafter), battenStock: orNone(roof.batten),
-          }),
+      const options = {
+        kind: roof.kind, length: roof.length, span: roof.span, height: 0, pitch: roof.pitch, overhang: roof.overhang,
+        spacing: roof.rafterSpacing, rafterStock: byId(roof.rafter), battenStock: orNone(roof.batten),
       };
+      return { parts: () => buildRoof(options), checks: (loads) => checkRoof(options, loads) };
     }
     if (kind === "bikeShed" || kind === "carport") {
       const f = shelters[kind];
       const post = byId(f.post);
       if (f.depth < 2 * post.width + 300 || f.length < 2 * post.thickness + 300) return { problem: t("Too small for these posts.") };
-      return {
-        parts: () =>
-          buildShelter({
-            length: f.length, depth: f.depth, height: f.height, pitch: f.pitch, overhang: f.overhang, spacing: f.rafterSpacing,
-            postStock: post, beamStock: byId(f.beam), rafterStock: byId(f.rafter), battenStock: orNone(f.batten), railStock: orNone(f.rail),
-          }),
+      const options = {
+        length: f.length, depth: f.depth, height: f.height, pitch: f.pitch, overhang: f.overhang, spacing: f.rafterSpacing,
+        postStock: post, beamStock: byId(f.beam), rafterStock: byId(f.rafter), battenStock: orNone(f.batten), railStock: orNone(f.rail),
       };
+      return { parts: () => buildShelter(options), checks: (loads) => checkShelter(options, loads) };
     }
     const f = cabins[kind];
     const stud = byId(f.stud);
@@ -165,18 +167,47 @@ export function TemplateDialog() {
         return { problem: t("The door does not fit in that wall. Make the door smaller or the wall bigger.") };
       }
     }
-    return {
-      parts: () =>
-        buildCabin({
-          kind: f.roof, length: f.length, depth: f.depth, wallHeight: f.wallHeight, pitch: f.pitch, overhang: f.overhang,
-          spacing: f.rafterSpacing, studSpacing: f.studSpacing, studStock: stud, rafterStock: rafter, battenStock: orNone(f.batten),
-          door: f.door ? { wall: f.door, width: f.doorWidth, height: f.doorHeight } : null,
-          floor: f.joist ? { joistStock: byId(f.joist), panelStock: orNone(f.panel) } : null,
-          benches: f.benchFrame ? { frameStock: byId(f.benchFrame), slatStock: byId(f.benchSlat) } : null,
-        }),
+    const options = {
+      kind: f.roof, length: f.length, depth: f.depth, wallHeight: f.wallHeight, pitch: f.pitch, overhang: f.overhang,
+      spacing: f.rafterSpacing, studSpacing: f.studSpacing, studStock: stud, rafterStock: rafter, battenStock: orNone(f.batten),
+      door: f.door ? { wall: f.door, width: f.doorWidth, height: f.doorHeight } : null,
+      floor: f.joist ? { joistStock: byId(f.joist), panelStock: orNone(f.panel) } : null,
+      benches: f.benchFrame ? { frameStock: byId(f.benchFrame), slatStock: byId(f.benchSlat) } : null,
     };
+    return { parts: () => buildCabin(options), checks: (loads) => checkCabin(options, loads) };
   };
-  const result = outcome();
+  const result = outcome(kind);
+
+  // Each template's picture shows what it would build with its measurements as they stand.
+  const all = [...project.stock, ...extra];
+  const stockKey = JSON.stringify(all.map((s) => [s.id, s.color, s.thickness, s.width, s.lengths]));
+  const forms: Record<Kind, unknown> = { table, box, ...cabins, ...shelters, roof };
+  const keys = Object.fromEntries(KINDS.map((option) => [option, `${option}:${JSON.stringify(forms[option])}:${stockKey}`])) as Record<Kind, string>;
+  const latest = useRef({ keys, outcome, all });
+  latest.current = { keys, outcome, all };
+  const [, redraw] = useState(0);
+  const allKeys = KINDS.map((option) => keys[option]).join("|");
+  useEffect(() => {
+    // One at a time, the chosen template first, so the dialog stays responsive while they are drawn.
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const now = latest.current;
+      const missing = [kind, ...KINDS].find((option) => templateImage(now.keys[option]) === undefined);
+      if (!missing) return;
+      const made = now.outcome(missing);
+      drawTemplateImage(now.keys[missing], "parts" in made ? made.parts() : null, new Map(now.all.map((s) => [s.id, s.color])));
+      redraw((n) => n + 1);
+      timer = setTimeout(next, 0);
+    };
+    timer = setTimeout(next, 40);
+    return () => clearTimeout(timer);
+  }, [allKeys, kind]);
+  // While the measurements do not work, or a new picture is on its way, the last one stays up.
+  const shown = useRef<Partial<Record<Kind, string>>>({});
+  for (const option of KINDS) {
+    const image = templateImage(keys[option]);
+    if (image) shown.current[option] = image;
+  }
 
   const create = () => {
     if ("problem" in result) return;
@@ -184,8 +215,8 @@ export function TemplateDialog() {
     onClose();
   };
 
-  const select = <T extends string>(label: string, value: T, options: [T, string][], onChange: (value: T) => void) => (
-    <label className="field">
+  const select = <T extends string>(label: string, value: T, options: [T, string][], onChange: (value: T) => void, title?: string) => (
+    <label className="field" title={title}>
       <span className="field-label">{label}</span>
       <span className="field-input">
         <select value={value} onChange={(e) => onChange(e.target.value as T)}>
@@ -205,6 +236,53 @@ export function TemplateDialog() {
   );
   const overhangField = (value: number, onChange: (value: number) => void) => (
     <NumberField label={t("Roof overhang")} value={value} min={0} max={1000} title={t("How far the roof sticks out past the walls")} onChange={onChange} />
+  );
+
+  const checks = "checks" in result && result.checks ? result.checks(loading) : null;
+  const weak = checks?.filter((check) => check.use > 1) ?? [];
+  const modes: Record<Mode, string> = {
+    bending: t("bending"),
+    shear: t("shear"),
+    sag: t("sagging"),
+    buckling: t("buckling"),
+    crushing: t("crushing at the support"),
+    tension: t("pulling apart"),
+    fixing: t("its fixings"),
+  };
+  const loadCheck = checks && (
+    <details className="load-check" open={weak.length > 0 || undefined}>
+      <summary className={weak.length ? "weak" : ""}>
+        <Icon name={weak.length ? "alert" : "check"} />
+        {weak.length ? t("Load check: {count} too weak", { count: weak.length }) : t("Load check: strong enough")}
+      </summary>
+      <div className="grid-2">
+        {select(
+          t("Snow load on the ground"),
+          String(loading.snow),
+          SNOW_LOADS.map((snow): [string, string] => [String(snow), `${fmt(snow)} kN/m²`]),
+          (snow) => setLoading({ ...loading, snow: Number(snow) }),
+          t("Your snow zone: Malmö 1, Gothenburg 1.5, Stockholm 2, more further north. Boverket has the map."),
+        )}
+        {select<Roofing>(t("Roofing"), loading.roofing, [["light", t("Sheet metal or felt")], ["tiles", t("Roof tiles")]], (roofing) => setLoading({ ...loading, roofing }))}
+      </div>
+      <ul>
+        {checks.map((check) => (
+          <li key={check.name} className={check.use > 1 ? "weak" : ""}>
+            <span className="load-name">
+              {check.name} <span className="load-size">{check.size} · {fmt(Math.round(check.span / 10) / 100)} m</span>
+            </span>
+            <span className="load-use" title={t("Load as a share of what it can take")}>
+              {Math.round(check.use * 100)} % · {modes[check.mode]}
+            </span>
+            {check.note && <span className="load-note">{check.note}</span>}
+            {check.advice && <span className="load-note">{check.advice}</span>}
+          </li>
+        ))}
+      </ul>
+      <p className="note">
+        {t("A first check to Eurocode 5 for C24 timber. It leaves out wind, bracing, fixings and the foundation, so have anything that needs a permit checked by a structural engineer.")}
+      </p>
+    </details>
   );
 
   const names: Record<Kind, string> = {
@@ -275,7 +353,7 @@ export function TemplateDialog() {
             <NumberField label={t("Rafter spacing")} value={roof.rafterSpacing} min={300} max={1200} onChange={(rafterSpacing) => set({ rafterSpacing })} />
           </div>
           <div className="grid-2">
-            {stockSelect(t("Rafters"), roof.rafter, lumber, (rafter) => set({ rafter }))}
+            {stockSelect(t("Rafters"), roof.rafter, timber, (rafter) => set({ rafter }))}
             {stockSelect(t("Battens"), roof.batten, lumber, (batten) => set({ batten }), t("No battens"))}
           </div>
         </>
@@ -300,9 +378,9 @@ export function TemplateDialog() {
             <NumberField label={t("Rafter spacing")} value={f.rafterSpacing} min={300} max={1200} onChange={(rafterSpacing) => set({ rafterSpacing })} />
           </div>
           <div className="grid-2">
-            {stockSelect(t("Posts"), f.post, posts, (post) => set({ post }))}
-            {stockSelect(t("Beams"), f.beam, lumber, (beam) => set({ beam }))}
-            {stockSelect(t("Rafters"), f.rafter, lumber, (rafter) => set({ rafter }))}
+            {stockSelect(t("Posts"), f.post, timber, (post) => set({ post }))}
+            {stockSelect(t("Beams"), f.beam, timber, (beam) => set({ beam }))}
+            {stockSelect(t("Rafters"), f.rafter, timber, (rafter) => set({ rafter }))}
             {stockSelect(t("Battens"), f.batten, lumber, (batten) => set({ batten }), t("No battens"))}
           </div>
           {stockSelect(t("Rails for cladding"), f.rail, lumber, (rail) => set({ rail }), t("None: open all round"))}
@@ -332,10 +410,10 @@ export function TemplateDialog() {
         <div className="grid-2">
           <NumberField label={t("Stud spacing")} value={f.studSpacing} min={300} max={1200} onChange={(studSpacing) => set({ studSpacing })} />
           <NumberField label={t("Rafter spacing")} value={f.rafterSpacing} min={300} max={1200} onChange={(rafterSpacing) => set({ rafterSpacing })} />
-          {stockSelect(t("Studs"), f.stud, lumber, (stud) => set({ stud }))}
-          {stockSelect(t("Rafters"), f.rafter, lumber, (rafter) => set({ rafter }))}
+          {stockSelect(t("Studs"), f.stud, timber, (stud) => set({ stud }))}
+          {stockSelect(t("Rafters"), f.rafter, timber, (rafter) => set({ rafter }))}
           {stockSelect(t("Battens"), f.batten, lumber, (batten) => set({ batten }), t("No battens"))}
-          {stockSelect(t("Floor joists"), f.joist, lumber, (joist) => set({ joist }), t("No floor: on a slab"))}
+          {stockSelect(t("Floor joists"), f.joist, timber, (joist) => set({ joist }), t("No floor: on a slab"))}
           {f.joist && stockSelect(t("Floor panels"), f.panel, sheets, (panel) => set({ panel }), t("No panels"))}
           {stockSelect(t("Benches"), f.benchFrame, lumber, (benchFrame) => set({ benchFrame }), t("No benches"))}
           {f.benchFrame && stockSelect(t("Bench slats"), f.benchSlat, lumber, (benchSlat) => set({ benchSlat }))}
@@ -346,9 +424,10 @@ export function TemplateDialog() {
 
   return (
     <Modal title={t("Start from a template")} onClose={onClose}>
-      <div className="segmented template-picker" role="tablist">
+      <div className="template-picker" role="tablist">
         {KINDS.map((option) => (
           <button key={option} role="tab" aria-selected={kind === option} className={kind === option ? "on" : ""} onClick={() => setKind(option)}>
+            <span className="template-pic">{shown.current[option] && <img src={shown.current[option]} alt="" />}</span>
             {names[option]}
           </button>
         ))}
@@ -357,6 +436,7 @@ export function TemplateDialog() {
       <div className="form">
         {form()}
         {"problem" in result && <p className="note danger">{result.problem}</p>}
+        {loadCheck}
       </div>
 
       <footer className="modal-foot">

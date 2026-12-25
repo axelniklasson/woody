@@ -364,16 +364,127 @@ a.btn {
   flex: 1;
 }
 
-/* More choices than fit in a row: an even grid of them. */
-.segmented.template-picker {
+/* The templates to start from: a picture of each, four to a row. */
+.template-picker {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 2px;
+  gap: 6px;
 }
 
-.segmented.template-picker button {
-  padding: 4px 6px;
+.template-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 500;
+  color: var(--muted);
   white-space: nowrap;
+}
+
+.template-picker button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.template-picker button.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.template-pic {
+  display: block;
+  aspect-ratio: 3 / 2;
+}
+
+.template-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* How the timber stands up to snow and use: one line that opens into the detail. */
+.load-check {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.load-check summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+
+.load-check summary::-webkit-details-marker {
+  display: none;
+}
+
+.load-check summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+}
+
+.load-check[open] summary::after {
+  transform: rotate(45deg);
+}
+
+.load-check summary.weak,
+.load-check li.weak .load-use {
+  color: var(--danger);
+}
+
+.load-check > :not(summary) {
+  margin: 0 10px 10px;
+}
+
+.load-check ul {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+.load-check li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.load-size,
+.load-note {
+  color: var(--muted);
+}
+
+.load-use {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.load-note {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+
+.load-check li.weak .load-note:last-child {
+  color: var(--danger);
 }
 
 .tabs {
