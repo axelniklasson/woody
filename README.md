@@ -8,7 +8,9 @@ computer, in Swedish (the default) and English.
 ## What it does
 
 - **Design in 3D.** Add boards (dimensional lumber) and panels (sheet goods), or
-  generate a table/workbench or a box/planter from a template. Tap a part to
+  generate one from a template: a table or workbench, a box or planter, or the
+  timber frame of a shed, garage, sauna, bike shed, carport or roof, with stud
+  walls, a door opening, floor joists and rafters cut to the pitch. Tap a part to
   select it, drag to slide it along the floor, and hold `⌥` / `Alt` (or switch
   to **Lift**) to move it up and down. It snaps flush against other parts,
   level with their edges and centres (a pink line shows what it lined up

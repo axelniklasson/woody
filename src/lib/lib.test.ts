@@ -13,6 +13,7 @@ import { snapPosition } from "./snap";
 import { customLumber, defaultStock, emptyProject, finishColor, isBuiltInStock, makePart, sanitizeProject, stockLabel, visibleParts } from "./stock";
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
 import { buildBox, buildTable } from "./templates";
+import { buildCabin, buildRoof, buildShelter } from "./buildings";
 
 // The assertions below are written against the English text.
 setLang("en");
@@ -97,6 +98,108 @@ describe("placement", () => {
     const crossing = board({ id: "c", length: 1000, position: [0, 22.5, 50] });
     expect(findOverlaps([a, touching]).size).toBe(0);
     expect([...findOverlaps([a, crossing])].sort()).toEqual(["a", "c"]);
+  });
+});
+
+describe("buildings", () => {
+  const roof = { rafterStock: byId("l-45x145"), battenStock: byId("l-22x95"), spacing: 600, pitch: 22, overhang: 300 };
+  const cabin = { ...roof, kind: "gable" as const, length: 3000, depth: 2400, wallHeight: 2100, studSpacing: 600, studStock: byId("l-45x95"), door: null, floor: null, benches: null };
+  const count = (parts: Part[], name: string) => parts.filter((p) => p.name === name).length;
+  /** Every part is held by another, none run into each other, and none is longer than its stock comes. */
+  const sound = (parts: Part[]) => {
+    expect(findOverlaps(parts).size).toBe(0);
+    const held = new Set(findJoints(parts).flatMap((j) => [j.a, j.b]));
+    expect(parts.filter((p) => !held.has(p.id)).map((p) => p.name)).toEqual([]);
+    expect(parts.filter(cutsCollide)).toEqual([]);
+    expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(4800);
+    // Positions are kept to a tenth of a millimetre.
+    expect(projectBounds(parts)!.min[1]).toBeCloseTo(0, 0);
+  };
+
+  it("builds a pitched roof that covers the walls plus its overhang", () => {
+    const parts = buildRoof({ ...roof, kind: "gable", length: 3600, span: 3000, height: 0 });
+    sound(parts);
+    const b = projectBounds(parts)!;
+    expect(b.max[0] - b.min[0]).toBeCloseTo(3600 + 2 * 300);
+    // Rafters at 600 centres along 3600, on both sides of one ridge board.
+    expect(count(parts, "Rafter")).toBe(14);
+    expect(count(parts, "Ridge board")).toBe(1);
+    const rafter = parts.find((p) => p.name === "Rafter")!;
+    expect([Math.abs(rafter.startCut.miter), Math.abs(rafter.endCut.miter)]).toEqual([22, 22]);
+    // The eaves reach 300 past the walls, measured level.
+    expect(b.max[2]).toBeGreaterThanOrEqual(1500 + 300);
+    expect(b.max[2]).toBeLessThan(1500 + 300 + 95);
+  });
+
+  it("builds a single slope that rises by the pitch from wall to wall", () => {
+    const parts = buildRoof({ ...roof, kind: "lean", pitch: 10, length: 3600, span: 3000, height: 0 });
+    sound(parts);
+    const rafter = parts.find((p) => p.name === "Rafter")!;
+    const corners = worldVertices(rafter);
+    const lowest = Math.min(...corners.map((v) => v.y));
+    const highest = Math.max(...corners.map((v) => v.y));
+    // From eave to top end the underside climbs 3600 x tan 10, and the top edge sits a rafter's depth above it.
+    expect(highest - lowest).toBeCloseTo(3600 * Math.tan((10 * Math.PI) / 180) + 145 / Math.cos((10 * Math.PI) / 180), 0);
+  });
+
+  it("builds a shelter on posts with a beam along each row", () => {
+    const parts = buildShelter({ ...roof, pitch: 10, length: 3000, depth: 2000, height: 2000, postStock: customLumber(95, 95), beamStock: byId("l-45x145"), railStock: byId("l-45x70") });
+    sound(parts);
+    expect(count(parts, "Post")).toBe(6);
+    expect(count(parts, "Beam")).toBe(2);
+    const posts = parts.filter((p) => p.name === "Post").map((p) => p.length);
+    // The back posts carry a beam whose top is at the height asked for; the front ones are taller.
+    expect(Math.min(...posts)).toBeCloseTo(2000 - 145);
+    expect(Math.max(...posts)).toBeGreaterThan(2000);
+    expect(count(buildShelter({ ...roof, length: 5400, depth: 3200, height: 2300, postStock: customLumber(95, 95), beamStock: byId("l-45x145"), railStock: null }), "Rail")).toBe(0);
+  });
+
+  it("frames a shed with a door, a floor and gable studs", () => {
+    const parts = buildCabin({ ...cabin, door: { wall: "front", width: 900, height: 1900 }, floor: { joistStock: byId("l-45x145"), panelStock: byId("s-ply18") } });
+    sound(parts);
+    const walls = parts.filter((p) => ["Bottom plate", "Top plate", "Stud"].includes(p.name));
+    const b = projectBounds(walls)!;
+    expect(b.max[0] - b.min[0]).toBeCloseTo(3000);
+    expect(b.max[2] - b.min[2]).toBeCloseTo(2400);
+    // The walls stand on the floor, and are as tall as asked from there.
+    expect(b.min[1]).toBeCloseTo(145 + 18);
+    expect(b.max[1] - b.min[1]).toBeCloseTo(2100);
+    // The bottom plate stops either side of the door, with a header over it.
+    const header = parts.find((p) => p.name === "Header")!;
+    expect(header.length).toBeCloseTo(900);
+    expect(header.position[1] - 145 / 2 - b.min[1]).toBeCloseTo(1900);
+    expect(parts.some((p) => p.name === "Bottom plate" && Math.abs(p.position[0]) < 450 && p.position[2] > 1000)).toBe(false);
+    // Gable studs are cut to the roof pitch at the top.
+    const gable = parts.filter((p) => p.name === "Gable stud");
+    expect(gable.length).toBeGreaterThan(0);
+    expect(gable.every((p) => Math.abs(p.endCut.bevel) === 22 && p.startCut.bevel === 0)).toBe(true);
+  });
+
+  it("frames a garage on a slab with the door in the end", () => {
+    const parts = buildCabin({ ...cabin, length: 6000, depth: 3600, wallHeight: 2400, spacing: 1200, studStock: byId("l-45x145"), door: { wall: "end", width: 2500, height: 2100 } });
+    sound(parts);
+    expect(count(parts, "Joist")).toBe(0);
+    const header = parts.find((p) => p.name === "Header")!;
+    expect(header.length).toBeCloseTo(2500);
+    expect(header.position[0]).toBeGreaterThan(2800);
+    // 6 m of plate is more than the timber comes in, so it is made of two lengths.
+    expect(parts.filter((p) => p.name === "Top plate" && p.length === 3000)).toHaveLength(4);
+  });
+
+  it("frames a sauna with a single slope and two benches", () => {
+    const parts = buildCabin({
+      ...cabin, kind: "lean", pitch: 8, length: 2400, depth: 2000, door: { wall: "front", width: 700, height: 1900 },
+      floor: { joistStock: byId("l-45x145"), panelStock: byId("s-ply18") }, benches: { frameStock: byId("l-45x70"), slatStock: byId("l-22x95") },
+    });
+    sound(parts);
+    // The front wall is taller than the back by the rise of the roof between them.
+    const tops = parts.filter((p) => p.name === "Top plate" && p.rotation[1] === 0).map((p) => p.position[1]);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeCloseTo((2000 - 95) * Math.tan((8 * Math.PI) / 180), 0);
+    // Slats at two heights: an upper bench at 1000 and a lower one at 500 above the floor.
+    const slats = [...new Set(parts.filter((p) => p.name === "Bench slat").map((p) => Math.round(p.position[1] + 11 - 163)))];
+    expect(slats.sort((a, b) => a - b)).toEqual([500, 1000]);
+    // Too shallow to stand in front of two: only the upper bench, on its six legs.
+    expect(count(buildCabin({ ...cabin, depth: 1400, benches: { frameStock: byId("l-45x70"), slatStock: byId("l-22x95") } }), "Bench leg")).toBe(6);
   });
 });
 

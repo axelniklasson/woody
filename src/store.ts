@@ -90,7 +90,8 @@ export interface State {
   addCustomPart(thickness: number, width: number, keep: boolean): void;
   /** Start new projects with this size, or stop doing so. */
   keepStock(stock: Stock, keep: boolean): void;
-  addParts(parts: Part[]): void;
+  /** Adds generated parts, along with any stock they are cut from that the project lacks. */
+  addParts(parts: Part[], stock?: Stock[]): void;
   updatePart(id: string, patch: Partial<Part>, opts?: { history?: boolean; coalesce?: string }): void;
   /** Change several parts at once: part id → the fields to change. */
   updateParts(patches: Record<string, Partial<Part>>, opts?: { history?: boolean; coalesce?: string }): void;
@@ -373,7 +374,7 @@ export const useStore = create<State>()(
           const others = get().myStock.filter((s) => s.id !== stock.id);
           set({ myStock: keep ? [...others, stock] : others });
         },
-        addParts: (parts) => {
+        addParts: (parts, stock = []) => {
           if (parts.length === 0) return;
           const project = get().projects[get().currentId];
           const existing = projectBounds(project.parts);
@@ -384,7 +385,8 @@ export const useStore = create<State>()(
             ...part,
             position: [part.position[0], part.position[1], part.position[2] + shift] as Part["position"],
           }));
-          mutate((p) => ({ ...p, parts: [...p.parts, ...placed] }));
+          const fresh = stock.filter((s) => parts.some((part) => part.stockId === s.id) && !project.stock.some((own) => own.id === s.id));
+          mutate((p) => ({ ...p, stock: fresh.length ? [...p.stock, ...fresh] : p.stock, parts: [...p.parts, ...placed] }));
           set({ selectedId: null, picked: [], fitTick: get().fitTick + 1 });
         },
         updatePart: (id, patch, opts) => mutate(mapParts((part) => (part.id === id ? { ...part, ...patch } : part)), opts),

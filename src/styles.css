@@ -364,6 +364,18 @@ a.btn {
   flex: 1;
 }
 
+/* More choices than fit in a row: an even grid of them. */
+.segmented.template-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.segmented.template-picker button {
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
 .tabs {
   display: flex;
   border-bottom: 1px solid var(--line);
