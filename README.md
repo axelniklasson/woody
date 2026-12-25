@@ -11,7 +11,9 @@ computer, in Swedish (the default) and English.
   generate one from a template: a table or workbench, a box or planter, or the
   timber frame of a shed, garage, sauna, bike shed, carport or roof, with stud
   walls, a door opening, floor joists and rafters cut to the pitch. Each
-  template shows a picture of what it will build, and the buildings come with
+  template shows a picture of what it will build and sorts its parts into
+  layers (a building gets one for the floor, each wall, the roof and the
+  benches, so a wall can be hidden to see inside), and the buildings come with
   a load check: pick your snow zone and roofing and it works out, to Eurocode
   5 for C24 timber, whether the rafters, tie beams, studs, door header, floor
   joists, beams and posts are strong enough, and what size would be if not.

@@ -10,14 +10,21 @@ import { packLinear, packSheets } from "./pack";
 import { decodeProject, encodeProject } from "./share";
 import { lineTotal, money, packsFor, shoppingLines, shoppingText, storeTotal } from "./shopping";
 import { snapPosition } from "./snap";
-import { customLumber, defaultStock, emptyProject, finishColor, isBuiltInStock, makePart, sanitizeProject, stockLabel, visibleParts } from "./stock";
+import { customLumber, defaultStock, distinctLayers, emptyProject, finishColor, isBuiltInStock, makePart, sanitizeProject, stockLabel, visibleParts, type Built } from "./stock";
 import { cleanProductUrl, defaultSearch, storeById, STORES } from "./stores";
-import { buildBox, buildTable } from "./templates";
-import { buildCabin, buildRoof, buildShelter } from "./buildings";
+import * as templates from "./templates";
+import * as buildings from "./buildings";
 import { checkCabin, checkRoof, checkShelter, type Check, type Loading } from "./structure";
 
 // The assertions below are written against the English text.
 setLang("en");
+
+// Most of the tests only look at the parts a template makes, not the layers it sorts them into.
+const buildTable = (o: templates.TableOptions) => templates.buildTable(o).parts;
+const buildBox = (o: templates.BoxOptions) => templates.buildBox(o).parts;
+const buildCabin = (o: buildings.CabinOptions) => buildings.buildCabin(o).parts;
+const buildRoof = (o: buildings.RoofOptions) => buildings.buildRoof(o).parts;
+const buildShelter = (o: buildings.ShelterOptions) => buildings.buildShelter(o).parts;
 
 const stock = defaultStock();
 const byId = (id: string) => stock.find((s) => s.id === id)!;
@@ -206,6 +213,70 @@ describe("buildings", () => {
     expect(slats.sort((a, b) => a - b)).toEqual([500, 1000]);
     // Too shallow to stand in front of two: only the upper bench, on its six legs.
     expect(count(buildCabin({ ...cabin, depth: 1400, benches: { frameStock: byId("l-45x70"), slatStock: byId("l-22x95") } }), "Bench leg")).toBe(6);
+  });
+});
+
+describe("template layers", () => {
+  const roof = { rafterStock: byId("l-45x145"), battenStock: byId("l-22x95"), spacing: 600, pitch: 22, overhang: 300 };
+  const cabin = { ...roof, kind: "gable" as const, length: 3000, depth: 2400, wallHeight: 2100, studSpacing: 600, studStock: byId("l-45x95"), door: { wall: "end" as const, width: 900, height: 1900 }, floor: null, benches: null };
+  /** Layer name to the names of the parts in it; fails if a part is in no layer or one that does not exist. */
+  const sorted = (built: Built) => {
+    const names = new Map(built.layers.map((layer) => [layer.id, layer.name]));
+    const groups: Record<string, string[]> = Object.fromEntries(built.layers.map((layer) => [layer.name, []]));
+    for (const part of built.parts) {
+      expect(names.has(part.layerId!)).toBe(true);
+      const group = groups[names.get(part.layerId!)!];
+      if (!group.includes(part.name)) group.push(part.name);
+    }
+    return groups;
+  };
+
+  it("sorts furniture into what stands and what lies on top", () => {
+    const table = templates.buildTable({ length: 1500, width: 700, height: 900, overhang: 30, stretchers: false, legStock: byId("l-45x95"), railStock: byId("l-45x95"), topStock: byId("s-ply18") });
+    expect(sorted(table)).toEqual({ Base: ["Leg", "Apron, long", "Apron, short"], Top: ["Top"] });
+    const box = { length: 600, width: 400, height: 300, corners: "butt" as const, sideStock: byId("s-ply18") };
+    expect(sorted(templates.buildBox({ ...box, bottomStock: byId("s-ply12") }))).toEqual({ Sides: ["Front", "Back", "Left end", "Right end"], Bottom: ["Bottom"] });
+    // Nothing to put in a layer, no layer.
+    expect(templates.buildBox({ ...box, bottomStock: null }).layers.map((layer) => layer.name)).toEqual(["Sides"]);
+  });
+
+  it("gives a building a layer for the floor, each wall, the roof and the benches", () => {
+    const sauna = buildings.buildCabin({ ...cabin, floor: { joistStock: byId("l-45x145"), panelStock: byId("s-ply18") }, benches: { frameStock: byId("l-45x70"), slatStock: byId("l-22x95") } });
+    const groups = sorted(sauna);
+    expect(Object.keys(groups)).toEqual(["Floor", "Front wall", "Back wall", "Left end wall", "Right end wall", "Roof", "Benches"]);
+    expect(groups.Floor).toEqual(["Rim joist", "Joist", "Floor panel"]);
+    expect(groups["Back wall"]).toEqual(["Bottom plate", "Top plate", "Stud"]);
+    // The door is in the right end; both ends take the studs that fill the gable.
+    expect(groups["Left end wall"]).toEqual(["Bottom plate", "Top plate", "Stud", "Gable stud"]);
+    expect(groups["Right end wall"]).toEqual(expect.arrayContaining(["Jack stud", "Header", "Gable stud"]));
+    expect(groups.Roof).toEqual(["Rafter", "Batten", "Ridge board", "Tie beam"]);
+    expect(groups.Benches).toEqual(["Bench leg", "Bench rail", "Bench slat"]);
+    // Each wall's parts are where its name says.
+    const layer = (name: string) => sauna.parts.filter((p) => p.layerId === sauna.layers.find((l) => l.name === name)!.id);
+    expect(layer("Front wall").every((p) => p.position[2] > 1100)).toBe(true);
+    expect(layer("Back wall").every((p) => p.position[2] < -1100)).toBe(true);
+    expect(layer("Left end wall").every((p) => p.position[0] < -1400)).toBe(true);
+    expect(layer("Right end wall").every((p) => p.position[0] > 1400)).toBe(true);
+    // On a slab and without benches those layers are not made.
+    expect(buildings.buildCabin(cabin).layers.map((l) => l.name)).toEqual(["Front wall", "Back wall", "Left end wall", "Right end wall", "Roof"]);
+  });
+
+  it("sorts a shelter into frame, rails and roof", () => {
+    const shelter = { ...roof, pitch: 10, length: 3000, depth: 2000, height: 2000, postStock: customLumber(95, 95), beamStock: byId("l-45x145") };
+    expect(sorted(buildings.buildShelter({ ...shelter, railStock: byId("l-45x70") }))).toEqual({ Frame: ["Post", "Beam"], Rails: ["Rail"], Roof: ["Rafter", "Batten"] });
+    expect(buildings.buildShelter({ ...shelter, railStock: null }).layers.map((l) => l.name)).toEqual(["Frame", "Roof"]);
+    expect(buildings.buildRoof({ ...roof, kind: "lean", length: 3600, span: 3000, height: 0 }).layers.map((l) => l.name)).toEqual(["Roof"]);
+  });
+
+  it("renames layers that would share a name with one already in the project", () => {
+    const first = buildings.buildCabin(cabin).layers;
+    const second = distinctLayers(first, buildings.buildCabin(cabin).layers);
+    expect(second.map((l) => l.name)).toEqual(["Front wall 2", "Back wall 2", "Left end wall 2", "Right end wall 2", "Roof 2"]);
+    const third = distinctLayers([...first, ...second], buildings.buildRoof({ ...roof, kind: "gable", length: 3600, span: 3000, height: 0 }).layers);
+    expect(third.map((l) => l.name)).toEqual(["Roof 3"]);
+    // The ids are untouched, so the parts still point at their layers.
+    expect(second.map((l) => l.id)).not.toEqual(first.map((l) => l.id));
+    expect(distinctLayers([], first)).toEqual(first);
   });
 });
 
@@ -459,15 +530,18 @@ describe("cut list", () => {
 describe("share link", () => {
   it("round-trips a project through the URL payload", async () => {
     const project = emptyProject("Planter");
-    project.parts = buildBox({
+    const box = templates.buildBox({
       length: 600, width: 400, height: 300, corners: "miter",
       sideStock: byId("s-ply18"), bottomStock: byId("s-ply12"),
     });
+    project.parts = box.parts;
+    project.layers = box.layers;
     const payload = await encodeProject(project);
     expect(payload).toMatch(/^1\.[A-Za-z0-9_-]+$/);
     const back = await decodeProject(payload);
     expect(back!.name).toBe("Planter");
     expect(back!.parts.map(({ id: _id, ...p }) => p)).toEqual(project.parts.map(({ id: _id, ...p }) => p));
+    expect(back!.layers).toEqual(box.layers);
     expect(await decodeProject("1.not-valid")).toBeNull();
   });
 });

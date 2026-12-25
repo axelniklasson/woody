@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { Part, Stock } from "../types";
+import type { Stock } from "../types";
 import { t } from "../i18n";
 import { buildCabin, buildRoof, buildShelter, type RoofKind } from "../lib/buildings";
-import { customLumber, stockLabel } from "../lib/stock";
+import { customLumber, stockLabel, type Built } from "../lib/stock";
 import { checkCabin, checkRoof, checkShelter, DEFAULT_LOADING, SNOW_LOADS, type Check, type Loading, type Mode, type Roofing } from "../lib/structure";
 import { buildBox, buildTable } from "../lib/templates";
 import { useProject, useStore } from "../store";
@@ -63,7 +63,7 @@ interface RoofForm {
 }
 
 /** A result to add, with how its timber stands up to the loads if it is a building; or why the measurements do not work. */
-type Outcome = { parts: () => Part[]; checks?: (loading: Loading) => Check[] } | { problem: string };
+type Outcome = { build: () => Built; checks?: (loading: Loading) => Check[] } | { problem: string };
 
 export function TemplateDialog() {
   const project = useProject();
@@ -122,7 +122,7 @@ export function TemplateDialog() {
         table.height - byId(table.top).thickness < 100;
       if (tooSmall) return { problem: t("Too small for these legs. Increase the size or reduce the overhang.") };
       return {
-        parts: () =>
+        build: () =>
           buildTable({
             length: table.length, width: table.width, height: table.height,
             overhang: table.overhang, stretchers: table.stretchers,
@@ -133,7 +133,7 @@ export function TemplateDialog() {
     if (kind === "box") {
       if (box.length - 2 * boxSide.thickness < 20 || box.width - 2 * boxSide.thickness < 20) return { problem: t("Too small for this material thickness.") };
       return {
-        parts: () =>
+        build: () =>
           buildBox({
             length: box.length, width: box.width, height: box.height, corners: box.corners,
             sideStock: boxSide, bottomStock: box.bottom ? byId(box.bottom) : null,
@@ -145,7 +145,7 @@ export function TemplateDialog() {
         kind: roof.kind, length: roof.length, span: roof.span, height: 0, pitch: roof.pitch, overhang: roof.overhang,
         spacing: roof.rafterSpacing, rafterStock: byId(roof.rafter), battenStock: orNone(roof.batten),
       };
-      return { parts: () => buildRoof(options), checks: (loads) => checkRoof(options, loads) };
+      return { build: () => buildRoof(options), checks: (loads) => checkRoof(options, loads) };
     }
     if (kind === "bikeShed" || kind === "carport") {
       const f = shelters[kind];
@@ -155,7 +155,7 @@ export function TemplateDialog() {
         length: f.length, depth: f.depth, height: f.height, pitch: f.pitch, overhang: f.overhang, spacing: f.rafterSpacing,
         postStock: post, beamStock: byId(f.beam), rafterStock: byId(f.rafter), battenStock: orNone(f.batten), railStock: orNone(f.rail),
       };
-      return { parts: () => buildShelter(options), checks: (loads) => checkShelter(options, loads) };
+      return { build: () => buildShelter(options), checks: (loads) => checkShelter(options, loads) };
     }
     const f = cabins[kind];
     const stud = byId(f.stud);
@@ -174,7 +174,7 @@ export function TemplateDialog() {
       floor: f.joist ? { joistStock: byId(f.joist), panelStock: orNone(f.panel) } : null,
       benches: f.benchFrame ? { frameStock: byId(f.benchFrame), slatStock: byId(f.benchSlat) } : null,
     };
-    return { parts: () => buildCabin(options), checks: (loads) => checkCabin(options, loads) };
+    return { build: () => buildCabin(options), checks: (loads) => checkCabin(options, loads) };
   };
   const result = outcome(kind);
 
@@ -195,7 +195,7 @@ export function TemplateDialog() {
       const missing = [kind, ...KINDS].find((option) => templateImage(now.keys[option]) === undefined);
       if (!missing) return;
       const made = now.outcome(missing);
-      drawTemplateImage(now.keys[missing], "parts" in made ? made.parts() : null, new Map(now.all.map((s) => [s.id, s.color])));
+      drawTemplateImage(now.keys[missing], "build" in made ? made.build().parts : null, new Map(now.all.map((s) => [s.id, s.color])));
       redraw((n) => n + 1);
       timer = setTimeout(next, 0);
     };
@@ -211,7 +211,7 @@ export function TemplateDialog() {
 
   const create = () => {
     if ("problem" in result) return;
-    addParts(result.parts(), extra);
+    addParts(result.build(), extra);
     onClose();
   };
 

@@ -74,6 +74,35 @@ export function visibleParts(project: Project): Part[] {
   return hidden.size === 0 ? project.parts : project.parts.filter((p) => !p.layerId || !hidden.has(p.layerId));
 }
 
+/** What a template makes: its parts, and the layers they are sorted into. */
+export interface Built {
+  parts: Part[];
+  layers: Layer[];
+}
+
+/** Sorts generated parts into named layers, in the order given. A group without parts makes no layer. */
+export function inLayers(groups: [name: string, parts: Part[]][]): Built {
+  const built: Built = { parts: [], layers: [] };
+  for (const [name, parts] of groups) {
+    if (parts.length === 0) continue;
+    const layer: Layer = { id: newId(), name };
+    built.layers.push(layer);
+    built.parts.push(...parts.map((part) => ({ ...part, layerId: layer.id })));
+  }
+  return built;
+}
+
+/** Layers about to join a project, renamed where it already has one of that name: a second "Roof" becomes "Roof 2". */
+export function distinctLayers(existing: Layer[], incoming: Layer[]): Layer[] {
+  const taken = new Set(existing.map((layer) => layer.name));
+  return incoming.map((layer) => {
+    let name = layer.name;
+    for (let n = 2; taken.has(name); n++) name = `${layer.name} ${n}`;
+    taken.add(name);
+    return { ...layer, name };
+  });
+}
+
 export function makePart(stock: Stock, fields: Partial<Part> = {}): Part {
   const sheet = stock.kind === "sheet";
   return {

@@ -1,6 +1,6 @@
 import type { Part, Stock } from "../types";
 import { getLang, t } from "../i18n";
-import { makePart } from "./stock";
+import { inLayers, makePart, type Built } from "./stock";
 
 export interface TableOptions {
   length: number;
@@ -15,7 +15,7 @@ export interface TableOptions {
 }
 
 /** Four legs, aprons flush with the outside of the legs, an optional lower frame, and a top. */
-export function buildTable(o: TableOptions): Part[] {
+export function buildTable(o: TableOptions): Built {
   const top = o.topStock.thickness;
   const legLength = o.height - top;
   const legT = o.legStock.thickness; // along the table's length
@@ -62,15 +62,16 @@ export function buildTable(o: TableOptions): Part[] {
   frame(t("Apron, long"), t("Apron, short"), legLength - railW / 2);
   if (o.stretchers) frame(t("Stretcher, long"), t("Stretcher, short"), Math.min(150, legLength / 3) + railW / 2);
 
-  parts.push(
-    makePart(o.topStock, {
-      name: t("Top"),
-      length: o.length,
-      width: o.width,
-      position: [0, o.height - top / 2, 0],
-    }),
-  );
-  return parts;
+  const tabletop = makePart(o.topStock, {
+    name: t("Top"),
+    length: o.length,
+    width: o.width,
+    position: [0, o.height - top / 2, 0],
+  });
+  return inLayers([
+    [t("Base"), parts],
+    [t("Top"), [tabletop]],
+  ]);
 }
 
 export interface BoxOptions {
@@ -85,7 +86,7 @@ export interface BoxOptions {
 }
 
 /** Four sides standing on edge, joined with butt or 45° mitred corners, and a bottom that sits inside. */
-export function buildBox(o: BoxOptions): Part[] {
+export function buildBox(o: BoxOptions): Built {
   const wall = o.sideStock.thickness;
   const h = o.sideStock.kind === "lumber" ? o.sideStock.width : o.height;
   const miter = o.corners === "miter";
@@ -115,6 +116,7 @@ export function buildBox(o: BoxOptions): Part[] {
   side(t("Left end"), endLength, [-(o.length / 2 - wall / 2), h / 2, 0], [90, 0, 90], true);
   side(t("Right end"), endLength, [o.length / 2 - wall / 2, h / 2, 0], [90, 0, 90], false);
 
+  const bottom: Part[] = [];
   if (o.bottomStock) {
     const bt = o.bottomStock.thickness;
     const inner = makePart(o.bottomStock, {
@@ -123,7 +125,10 @@ export function buildBox(o: BoxOptions): Part[] {
       position: [0, bt / 2, 0],
     });
     if (o.bottomStock.kind === "sheet") inner.width = o.width - 2 * wall;
-    parts.push(inner);
+    bottom.push(inner);
   }
-  return parts;
+  return inLayers([
+    [t("Sides"), parts],
+    [t("Bottom"), bottom],
+  ]);
 }

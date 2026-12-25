@@ -286,6 +286,16 @@ export const SV_SHELL: Record<string, string> = {
   "Bench leg": "Lavben",
   "Bench rail": "Lavregel",
   "Bench slat": "Lavbräda",
+
+  // Layers the templates sort their parts into
+  "Base": "Underrede",
+  "Frame": "Stomme",
+  "Rails": "Reglar",
+  "Floor": "Golv",
+  "Front wall": "Framvägg",
+  "Back wall": "Bakvägg",
+  "Left end wall": "Vänster gavelvägg",
+  "Right end wall": "Höger gavelvägg",
   "Apron, long": "Sarg, lång",
   "Apron, short": "Sarg, kort",
   "Stretcher, long": "Stag, långt",

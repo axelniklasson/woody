@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { JointChoice, Layer, Part, PlanNote, ProductLink, Project, Stock, Supply } from "./types";
 import { partBounds, projectBounds } from "./lib/geometry";
-import { customLumber, emptyProject, makePart, newId, placedFasteners } from "./lib/stock";
+import { customLumber, distinctLayers, emptyProject, makePart, newId, placedFasteners, type Built } from "./lib/stock";
 import { DEFAULT_LANG, getLang, LANGS, setLang as applyLang, t, type Lang } from "./i18n";
 import type { SnapGuide } from "./lib/snap";
 import { cleanProductUrl, DEFAULT_STORE, storeById, STORES } from "./lib/stores";
@@ -90,8 +90,8 @@ export interface State {
   addCustomPart(thickness: number, width: number, keep: boolean): void;
   /** Start new projects with this size, or stop doing so. */
   keepStock(stock: Stock, keep: boolean): void;
-  /** Adds generated parts, along with any stock they are cut from that the project lacks. */
-  addParts(parts: Part[], stock?: Stock[]): void;
+  /** Adds what a template made: its parts in their layers, along with any stock they are cut from that the project lacks. */
+  addParts(built: Built, stock?: Stock[]): void;
   updatePart(id: string, patch: Partial<Part>, opts?: { history?: boolean; coalesce?: string }): void;
   /** Change several parts at once: part id → the fields to change. */
   updateParts(patches: Record<string, Partial<Part>>, opts?: { history?: boolean; coalesce?: string }): void;
@@ -149,7 +149,7 @@ function sameBuild(a: Project, b: Project): boolean {
 function starterProject(): Project {
   const project = emptyProject(t("Workbench"));
   const stock = (id: string) => project.stock.find((s) => s.id === id)!;
-  project.parts = buildTable({
+  const table = buildTable({
     length: 1500,
     width: 700,
     height: 900,
@@ -159,6 +159,8 @@ function starterProject(): Project {
     railStock: stock("l-45x95"),
     topStock: stock("s-ply18"),
   });
+  project.parts = table.parts;
+  project.layers = table.layers;
   return project;
 }
 
@@ -374,7 +376,7 @@ export const useStore = create<State>()(
           const others = get().myStock.filter((s) => s.id !== stock.id);
           set({ myStock: keep ? [...others, stock] : others });
         },
-        addParts: (parts, stock = []) => {
+        addParts: ({ parts, layers }, stock = []) => {
           if (parts.length === 0) return;
           const project = get().projects[get().currentId];
           const existing = projectBounds(project.parts);
@@ -386,7 +388,7 @@ export const useStore = create<State>()(
             position: [part.position[0], part.position[1], part.position[2] + shift] as Part["position"],
           }));
           const fresh = stock.filter((s) => parts.some((part) => part.stockId === s.id) && !project.stock.some((own) => own.id === s.id));
-          mutate((p) => ({ ...p, stock: fresh.length ? [...p.stock, ...fresh] : p.stock, parts: [...p.parts, ...placed] }));
+          mutate((p) => ({ ...p, stock: fresh.length ? [...p.stock, ...fresh] : p.stock, layers: [...p.layers, ...distinctLayers(p.layers, layers)], parts: [...p.parts, ...placed] }));
           set({ selectedId: null, picked: [], fitTick: get().fitTick + 1 });
         },
         updatePart: (id, patch, opts) => mutate(mapParts((part) => (part.id === id ? { ...part, ...patch } : part)), opts),

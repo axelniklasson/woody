@@ -1,12 +1,13 @@
 import { Euler, Matrix4, Vector3 } from "three";
 import type { EndCut, Part, Stock, Vec3 } from "../types";
 import { t } from "../i18n";
-import { makePart } from "./stock";
+import { inLayers, makePart, type Built } from "./stock";
 
 /**
  * Timber-framed buildings, generated from a few measurements: stud walls, floor
  * frames, pitched roofs, and the sheds, garages and saunas made of them. Everything
- * is centred on the origin with its length along X and stands on the floor at y = 0.
+ * is centred on the origin with its length along X and stands on the floor at y = 0,
+ * and comes sorted into layers (floor, each wall, roof) that can be hidden one by one.
  */
 
 const RAD = Math.PI / 180;
@@ -373,12 +374,15 @@ export interface RoofOptions extends RoofSpec {
 }
 
 /** A roof on its own, to set on walls of your own. */
-export function buildRoof(o: RoofOptions): Part[] {
+export function buildRoof(o: RoofOptions): Built {
   const tan = Math.tan(o.pitch * RAD);
   // Never below the floor: the eaves hang lower than the top of the walls.
   const height = Math.max(o.height, o.overhang * tan);
-  if (o.kind === "gable") return gableRoof({ ...o, height, endTies: true });
-  return leanToRoof({ ...o, low: { y: height, z: -o.span / 2 }, high: { y: height + o.span * tan, z: o.span / 2 } });
+  const parts =
+    o.kind === "gable"
+      ? gableRoof({ ...o, height, endTies: true })
+      : leanToRoof({ ...o, low: { y: height, z: -o.span / 2 }, high: { y: height + o.span * tan, z: o.span / 2 } });
+  return inLayers([[t("Roof"), parts]]);
 }
 
 export interface ShelterOptions extends RoofSpec {
@@ -392,10 +396,11 @@ export interface ShelterOptions extends RoofSpec {
 }
 
 /** An open-fronted shelter, as for bikes: posts, a beam front and back, and a roof sloping to the back. */
-export function buildShelter(o: ShelterOptions): Part[] {
+export function buildShelter(o: ShelterOptions): Built {
   const post = o.postStock;
   const beam = o.beamStock;
-  const parts: Part[] = [];
+  const frame: Part[] = [];
+  const rails: Part[] = [];
   const rowZ = o.depth / 2 - post.width / 2;
   const rise = 2 * rowZ * Math.tan(o.pitch * RAD);
   const rows = [
@@ -406,10 +411,10 @@ export function buildShelter(o: ShelterOptions): Part[] {
   const columns = spread(reach, POST_SPAN);
 
   for (const row of rows) {
-    for (const x of columns) parts.push(member(post, t("Post"), [x, (row.top - beam.width) / 2, row.z], Y, Z, row.top - beam.width));
+    for (const x of columns) frame.push(member(post, t("Post"), [x, (row.top - beam.width) / 2, row.z], Y, Z, row.top - beam.width));
     const y = row.top - beam.width / 2;
     // Lengths of beam meet over a post.
-    parts.push(...run(beam, t("Beam"), [-o.length / 2, y, row.z], [o.length / 2, y, row.z], Y, columns.map((x) => x + o.length / 2)));
+    frame.push(...run(beam, t("Beam"), [-o.length / 2, y, row.z], [o.length / 2, y, row.z], Y, columns.map((x) => x + o.length / 2)));
   }
 
   if (o.railStock) {
@@ -419,19 +424,23 @@ export function buildShelter(o: ShelterOptions): Part[] {
     for (const y of heights) {
       const z = -(o.depth / 2 - rail.thickness / 2);
       for (let i = 1; i < columns.length; i++) {
-        parts.push(...run(rail, t("Rail"), [columns[i - 1] + post.thickness / 2, y, z], [columns[i] - post.thickness / 2, y, z], Y));
+        rails.push(...run(rail, t("Rail"), [columns[i - 1] + post.thickness / 2, y, z], [columns[i] - post.thickness / 2, y, z], Y));
       }
       for (const side of [-1, 1]) {
         const x = side * (o.length / 2 - rail.thickness / 2);
-        parts.push(...run(rail, t("Rail"), [x, y, -rowZ + post.width / 2], [x, y, rowZ - post.width / 2], Y));
+        rails.push(...run(rail, t("Rail"), [x, y, -rowZ + post.width / 2], [x, y, rowZ - post.width / 2], Y));
       }
     }
   }
 
   // The rafters rest on the inner top corner of the high beam and the outer one of the low beam.
   const lean = beam.thickness / 2;
-  parts.push(...leanToRoof({ ...o, low: { y: rows[0].top, z: rows[0].z - lean }, high: { y: rows[1].top, z: rows[1].z - lean }, overhangHigh: o.overhang + beam.thickness }));
-  return parts;
+  const roof = leanToRoof({ ...o, low: { y: rows[0].top, z: rows[0].z - lean }, high: { y: rows[1].top, z: rows[1].z - lean }, overhangHigh: o.overhang + beam.thickness });
+  return inLayers([
+    [t("Frame"), frame],
+    [t("Rails"), rails],
+    [t("Roof"), roof],
+  ]);
 }
 
 interface BenchSpec {
@@ -490,12 +499,10 @@ export interface CabinOptions extends RoofSpec {
 }
 
 /** A framed building: four stud walls, a floor frame if wanted, and a roof. Sheds, garages and saunas are this with different numbers. */
-export function buildCabin(o: CabinOptions): Part[] {
+export function buildCabin(o: CabinOptions): Built {
   const stud = o.studStock;
   const deep = stud.width;
-  const parts: Part[] = [];
   const base = o.floor ? floor({ stock: o.floor.joistStock, panelStock: o.floor.panelStock, length: o.length, depth: o.depth, spacing: o.studSpacing }) : { parts: [], top: 0 };
-  parts.push(...base.parts);
 
   const tan = Math.tan(o.pitch * RAD);
   const low = o.wallHeight;
@@ -510,46 +517,43 @@ export function buildCabin(o: CabinOptions): Part[] {
   const within = o.depth / 2 - deep - stud.thickness / 2;
   const rake: number[] = [];
   for (let z = o.studSpacing / 2; z <= within; z += o.studSpacing) rake.push(-z, z);
-  parts.push(
-    ...wall({ ...common, base: [0, base.top, eaveZ], along: X, out: Z, length: o.length, height: front, opening: opening("front"), loads: rafters }),
-    ...wall({ ...common, base: [0, base.top, -eaveZ], along: X, out: neg(Z), length: o.length, height: low, loads: rafters }),
-    ...wall({ ...common, base: [endX, base.top, 0], along: Z, out: X, length: o.depth - 2 * deep, height: low, opening: opening("end"), loads: rake }),
-    ...wall({ ...common, base: [-endX, base.top, 0], along: Z, out: neg(X), length: o.depth - 2 * deep, height: low, loads: rake }),
-  );
-
   const gable = o.kind === "gable";
-  if (gable) {
-    parts.push(...gableRoof({ ...o, span: o.depth, height: base.top + low, endTies: false }));
-  } else {
-    parts.push(
-      ...leanToRoof({ ...o, low: { y: base.top + low, z: -o.depth / 2 }, high: { y: base.top + front, z: o.depth / 2 - deep }, overhangHigh: o.overhang + deep }),
-    );
-  }
+  // An end wall, with the triangle between it and the roof filled with studs set out from the middle.
+  const endWall = (side: 1 | -1) => [
+    ...wall({ ...common, base: [side * endX, base.top, 0], along: Z, out: [side, 0, 0], length: o.depth - 2 * deep, height: low, opening: side === 1 ? opening("end") : null, loads: rake }),
+    ...rakeStuds({
+      stock: stud,
+      x: side * endX,
+      out: [side, 0, 0],
+      from: base.top + low,
+      at: rake,
+      pitch: o.pitch,
+      underside: (z) => base.top + low + (gable ? o.depth / 2 - Math.abs(z) : z + o.depth / 2) * tan,
+      rising: (z) => (gable && z > 0 ? -1 : 1),
+    }),
+  ];
+  const roof = gable
+    ? gableRoof({ ...o, span: o.depth, height: base.top + low, endTies: false })
+    : leanToRoof({ ...o, low: { y: base.top + low, z: -o.depth / 2 }, high: { y: base.top + front, z: o.depth / 2 - deep }, overhangHigh: o.overhang + deep });
 
-  // The triangle between each end wall and the roof is filled with studs, set out from the middle.
-  for (const side of [-1, 1]) {
-    parts.push(
-      ...rakeStuds({
-        stock: stud,
-        x: side * endX,
-        out: [side, 0, 0],
-        from: base.top + low,
-        at: rake,
-        pitch: o.pitch,
-        underside: (z) => base.top + low + (gable ? o.depth / 2 - Math.abs(z) : z + o.depth / 2) * tan,
-        rising: (z) => (gable && z > 0 ? -1 : 1),
-      }),
-    );
-  }
-
+  const benches: Part[] = [];
   if (o.benches) {
     const inside = o.depth - 2 * deep;
     const length = o.length - 2 * deep - 20;
     const back = -o.depth / 2 + deep + 5;
     const upper = Math.min(600, inside - 10);
-    parts.push(...bench({ ...o.benches, at: [0, base.top, back + upper / 2], length, depth: upper, height: Math.min(1000, low - 900) }));
+    benches.push(...bench({ ...o.benches, at: [0, base.top, back + upper / 2], length, depth: upper, height: Math.min(1000, low - 900) }));
     // The lower bench goes in front of it where that still leaves room to stand.
-    if (inside >= upper + 400 + 500) parts.push(...bench({ ...o.benches, at: [0, base.top, back + upper + 10 + 200], length, depth: 400, height: Math.min(500, (low - 900) / 2) }));
+    if (inside >= upper + 400 + 500) benches.push(...bench({ ...o.benches, at: [0, base.top, back + upper + 10 + 200], length, depth: 400, height: Math.min(500, (low - 900) / 2) }));
   }
-  return parts;
+  // A layer for each wall, so one can be hidden to see inside.
+  return inLayers([
+    [t("Floor"), base.parts],
+    [t("Front wall"), wall({ ...common, base: [0, base.top, eaveZ], along: X, out: Z, length: o.length, height: front, opening: opening("front"), loads: rafters })],
+    [t("Back wall"), wall({ ...common, base: [0, base.top, -eaveZ], along: X, out: neg(Z), length: o.length, height: low, loads: rafters })],
+    [t("Left end wall"), endWall(-1)],
+    [t("Right end wall"), endWall(1)],
+    [t("Roof"), roof],
+    [t("Benches"), benches],
+  ]);
 }
