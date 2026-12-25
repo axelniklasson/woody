@@ -154,6 +154,7 @@ export const COMMANDS: Command[] = [
   { id: "view.slide", title: tk("Drag mode: slide along the floor"), group: "View", key: "s", when: inDesign, run: (s) => s.setMoveMode("floor") },
   { id: "view.lift", title: tk("Drag mode: lift up and down"), group: "View", key: "l", when: inDesign, run: (s) => s.setMoveMode("height") },
   { id: "view.rotate", title: tk("Drag mode: rotate"), group: "View", key: "r", when: inDesign, run: (s) => s.setMoveMode("rotate") },
+  { id: "view.fasten", title: tk("Fasten mode: place screws and nails"), group: "View", key: "n", when: inDesign, run: (s) => s.setMoveMode("fasten") },
   {
     id: "view.stock",
     title: tk("Edit stock sizes and kerf"),

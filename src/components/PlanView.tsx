@@ -3,7 +3,7 @@ import type { FastenerId, Project } from "../types";
 import { copyText } from "../lib/actions";
 import { findOverlaps } from "../lib/collide";
 import { buildCutList } from "../lib/cutlist";
-import { buildPlan, FASTENER_LABEL, FASTENER_UNIT, HARDWARE_TODO, planProgress, planText, type Plan, type PlanJoint, type PlanStep } from "../lib/plan";
+import { buildPlan, FASTENER_LABEL, FASTENER_UNIT, HARDWARE_TODO, isPlaceable, planProgress, planText, type Plan, type PlanJoint, type PlanStep } from "../lib/plan";
 import { getLang, t } from "../i18n";
 import { useLang, useProject, useStore } from "../store";
 import { renderStepImages } from "./stepImages";
@@ -235,6 +235,9 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
     if (text.trim() === "" || !Number.isFinite(n) || n < 1 || n > 999 || n === joint.qty) return;
     setJoint(joint.joint.key, { fastener: joint.fastener, ...(n === joint.suggestedQty ? {} : { qty: n }) });
   };
+  // Screws and nails put in by hand in the drawing are counted from there, and swap for each other in place.
+  const placed = joint.placed.length > 0;
+  const pick = (fastener: FastenerId) => setJoint(joint.joint.key, { fastener, ...(placed && isPlaceable(fastener) ? { spots: joint.placed } : {}) });
 
   return (
     <div className="plan-joint">
@@ -254,7 +257,7 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
         <label className="field">
           <span className="field-label">{t("Fixed with")}</span>
           <span className="field-input">
-            <select value={joint.fastener} onChange={(e) => setJoint(joint.joint.key, { fastener: e.target.value as FastenerId })}>
+            <select value={joint.fastener} onChange={(e) => pick(e.target.value as FastenerId)}>
               {joint.options.map((id) => (
                 <option key={id} value={id}>
                   {t(FASTENER_LABEL[id])}
@@ -272,6 +275,8 @@ function JointRow({ joint, labels }: { joint: PlanJoint; labels: Map<string, str
                 inputMode="numeric"
                 value={draft ?? String(joint.qty)}
                 aria-label={t("Number of {unit}", { unit: t(unit) })}
+                disabled={placed}
+                title={placed ? t("Counted from the ones placed in the drawing") : undefined}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => {
                   setDraft(e.target.value);

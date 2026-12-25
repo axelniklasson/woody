@@ -47,9 +47,15 @@ computer, in Swedish (the default) and English.
   cut them, or print the list.
 - **Assembly plan.** Woody finds where parts touch and writes the build as
   numbered steps from the floor up, each with a picture, the screws it needs
-  and where to pre-drill. Change how any joint is fixed (screws, angled screws,
+  and where to pre-drill. Change how any joint is fixed (screws, nails, angled screws,
   angle bracket, joist hanger, dowels, glue) and the hardware list follows.
   Tick steps off, add your own, copy the plan as text or print it.
+- **Screws and nails.** In **Fasten** mode (`N`) rings show where a screw or
+  nail can go where two parts sit flat against each other: the middle of the
+  contact and its corners, set in from the edges. Pick screw or nail, tap a
+  ring to put one in, tap it again to take it out. Select a part to see only
+  its joints. Placed ones show as heads on the wood, set the count and size in
+  the assembly plan, and land on the shopping list.
 - **Shopping.** Pick a store (Bauhaus, Byggmax, Hornbach or Jula) and each
   material, piece of hardware and supply gets a link to that store's search.
   Pin the product page and price you choose per store and Woody totals the

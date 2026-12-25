@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { GizmoHelper, GizmoViewport, Grid, Line, OrbitControls } from "@react-three/drei";
-import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, LinearFilter, Plane, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray } from "three";
-import type { Part, Vec3 } from "../types";
+import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, LinearFilter, Plane, Quaternion, Raycaster, SRGBColorSpace, Vector2, Vector3, type Group, type PerspectiveCamera, type Ray, type Sprite } from "three";
+import { useShallow } from "zustand/react/shallow";
+import type { Part, Project, Vec3 } from "../types";
 import { buildEdgeData, buildMeshData, localVertices, partMatrix, projectBounds, rotateAboutOwnAxis, round, worldAxes } from "../lib/geometry";
 import { findOverlaps } from "../lib/collide";
+import { findJoints } from "../lib/joints";
+import { fastenerOptions, placedSpots, type Placeable } from "../lib/plan";
 import { t } from "../i18n";
 import { isMac } from "../lib/keys";
 import { snapPosition, snapStretch } from "../lib/snap";
@@ -49,6 +52,11 @@ export function Viewport() {
   const shown = useMemo(() => visibleParts(project), [project.parts, project.layers]);
   const overlaps = useMemo(() => findOverlaps(shown), [shown]);
   const sheets = useMemo(() => new Set(project.stock.filter((x) => x.kind === "sheet").map((x) => x.id)), [project.stock]);
+  const fastening = moveMode === "fasten";
+  const fastenWith = useStore((s) => s.fastenWith);
+  const setFastenWith = useStore((s) => s.setFastenWith);
+  const chosen = useStore(useShallow(selectedIds));
+  const marks = useMemo(() => fastenerMarks(shown, project.joints, fastening ? fastenWith : null, chosen), [shown, project.joints, fastening, fastenWith, chosen]);
 
   return (
     <div className="viewport" data-tour="viewport">
@@ -89,6 +97,7 @@ export function Viewport() {
         {guides.map((g, i) => (
           <Line key={i} points={[g.from, g.to]} color={GUIDE} lineWidth={1.5} depthTest={false} renderOrder={9} raycast={() => null} />
         ))}
+        <Fasteners marks={marks} fastening={fastening} palette={palette} />
         {showDims && <OverallDimensions parts={shown} palette={palette} />}
         <OrbitControls makeDefault enableDamping={false} maxPolarAngle={Math.PI * 0.95} />
         <SmoothZoom />
@@ -116,7 +125,23 @@ export function Viewport() {
             <Icon name="rotate" />
             <span>{t("Rotate")}</span>
           </button>
+          <button className={fastening ? "on" : ""} onClick={() => setMoveMode("fasten")} title={t("Put screws and nails where parts sit against each other")}>
+            <Icon name="screw" />
+            <span>{t("Fasten")}</span>
+          </button>
         </div>
+        {fastening && (
+          <div className="segmented fasten-with" role="group" aria-label={t("Fasten with")}>
+            <button className={fastenWith === "screws" ? "on" : ""} onClick={() => setFastenWith("screws")} title={t("Tap a spot to put a screw there")}>
+              <Icon name="screw" />
+              <span>{t("Screw")}</span>
+            </button>
+            <button className={fastenWith === "nails" ? "on" : ""} onClick={() => setFastenWith("nails")} title={t("Tap a spot to put a nail there")}>
+              <Icon name="nail" />
+              <span>{t("Nail")}</span>
+            </button>
+          </div>
+        )}
         <button className="tool-btn" onClick={requestFit} title={t("Fit the whole project in view")}>
           <Icon name="fit" />
         </button>
@@ -137,8 +162,152 @@ export function Viewport() {
           <span>{t("Add a board or start from a template.")}</span>
         </div>
       )}
-      {project.parts.length > 0 && !selectedId && picked.length === 0 && <div className="viewport-hint">{t("Tap a part to select it, then drag to move")}</div>}
+      {project.parts.length > 0 && !fastening && !selectedId && picked.length === 0 && <div className="viewport-hint">{t("Tap a part to select it, then drag to move")}</div>}
+      {project.parts.length > 0 && fastening && (
+        <div className="viewport-hint">
+          {marks.length === 0
+            ? chosen.length > 0
+              ? t("Nothing to fasten on this part. It has to sit flat against another part.")
+              : t("Nothing to fasten yet. Parts have to sit flat against each other.")
+            : fastenWith === "screws"
+              ? t("Tap a ring to add a screw, tap a screw to remove it")
+              : t("Tap a ring to add a nail, tap a nail to remove it")}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** A screw or nail in place, or a spot of a joint that can take one. */
+interface FastenerMark {
+  id: string;
+  jointKey: string;
+  slot: number;
+  /** Where the head sits, on the outside of the part it goes through. */
+  at: Vec3;
+  /** Unit direction it is driven in. */
+  drive: Vec3;
+  state: "open" | Placeable;
+}
+
+/**
+ * The fasteners placed on the parts in view. When `tool` is set (fasten mode) the free spots
+ * that can take that fastener come too: those of the selected parts, or of every part when
+ * nothing is selected.
+ */
+function fastenerMarks(parts: Part[], choices: Project["joints"], tool: Placeable | null, chosen: string[]): FastenerMark[] {
+  if (!tool && !Object.values(choices).some((choice) => choice.spots?.length)) return [];
+  const marks: FastenerMark[] = [];
+  for (const joint of findJoints(parts)) {
+    const choice = choices[joint.key];
+    const placed = placedSpots(joint, choice);
+    const free = tool !== null && fastenerOptions(joint).includes(tool) && (chosen.length === 0 || chosen.includes(joint.a) || chosen.includes(joint.b));
+    joint.spots.forEach((at, slot) => {
+      const state = placed.includes(slot) ? (choice.fastener as Placeable) : free ? "open" : null;
+      if (at && state) marks.push({ id: `${joint.key}:${slot}`, jointKey: joint.key, slot, at, drive: joint.drive, state });
+    });
+  }
+  return marks;
+}
+
+/** Size of the fasten-mode targets on screen, whatever the zoom: small for a mouse, finger-sized for touch. */
+const SPOT_PX = { open: 12, screws: 16, nails: 16 };
+const SPOT_PX_TOUCH = { open: 16, screws: 20, nails: 20 };
+/** Radius of a head as drawn on the wood, a little over life size so it shows at table scale. */
+const HEAD_RADIUS = { screws: 6, nails: 4 };
+const HEAD_COLOR = "#3a3d42";
+
+function spotTexture(state: FastenerMark["state"], palette: Palette): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.beginPath();
+  ctx.arc(32, 32, 25, 0, Math.PI * 2);
+  ctx.fillStyle = state === "open" ? "#ffffff" : palette.accent;
+  ctx.fill();
+  ctx.lineWidth = state === "open" ? 9 : 5;
+  ctx.strokeStyle = state === "open" ? palette.accent : "#ffffff";
+  ctx.stroke();
+  ctx.strokeStyle = ctx.fillStyle = palette.accentInk;
+  if (state === "screws") {
+    // The cross of a screw head.
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(21, 32);
+    ctx.lineTo(43, 32);
+    ctx.moveTo(32, 21);
+    ctx.lineTo(32, 43);
+    ctx.stroke();
+  } else if (state === "nails") {
+    ctx.beginPath();
+    ctx.arc(32, 32, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Screws and nails. Outside fasten mode they are heads on the wood; in it, they and the free
+ * spots are targets to tap, drawn over the model so none hides behind another part.
+ */
+function Fasteners({ marks, fastening, palette }: { marks: FastenerMark[]; fastening: boolean; palette: Palette }) {
+  const textures = useMemo(
+    () => ({ open: spotTexture("open", palette), screws: spotTexture("screws", palette), nails: spotTexture("nails", palette) }),
+    [palette],
+  );
+  useEffect(() => () => Object.values(textures).forEach((texture) => texture.dispose()), [textures]);
+  if (fastening) return marks.map((mark) => <SpotTarget key={mark.id} mark={mark} texture={textures[mark.state]} />);
+  return marks.map((mark) => mark.state !== "open" && <Head key={mark.id} mark={mark} kind={mark.state} />);
+}
+
+const FORWARD = new Vector3(0, 0, 1);
+
+function Head({ mark, kind }: { mark: FastenerMark; kind: Placeable }) {
+  const out = new Vector3(...mark.drive).negate();
+  // Lifted a hair off the surface so the wood does not show through it.
+  const position = new Vector3(...mark.at).addScaledVector(out, 0.6);
+  return (
+    <mesh position={position} quaternion={new Quaternion().setFromUnitVectors(FORWARD, out)} raycast={() => null}>
+      <circleGeometry args={[HEAD_RADIUS[kind], 20]} />
+      <meshStandardMaterial color={HEAD_COLOR} roughness={0.45} metalness={0.5} />
+    </mesh>
+  );
+}
+
+function SpotTarget({ mark, texture }: { mark: FastenerMark; texture: CanvasTexture }) {
+  const camera = useThree((s) => s.camera) as PerspectiveCamera;
+  const viewHeight = useThree((s) => s.size.height);
+  const toggleFastener = useStore((s) => s.toggleFastener);
+  const sprite = useRef<Sprite>(null);
+  const touch = useMediaQuery("(pointer: coarse)");
+  const scale = ((touch ? SPOT_PX_TOUCH : SPOT_PX)[mark.state] * 2 * Math.tan((camera.fov * RAD) / 2)) / viewHeight;
+  // A spot on a face turned away from the camera is on the far side of its part: leave it out.
+  useFrame(({ camera: eye }) => {
+    if (!sprite.current) return;
+    const [x, y, z] = mark.at;
+    const [dx, dy, dz] = mark.drive;
+    sprite.current.visible = (eye.position.x - x) * dx + (eye.position.y - y) * dy + (eye.position.z - z) * dz < 0;
+  });
+  return (
+    <sprite
+      ref={sprite}
+      position={mark.at}
+      scale={[scale, scale, 1]}
+      renderOrder={11}
+      userData={{ handle: true }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.delta <= 5) toggleFastener(mark.jointKey, mark.slot);
+      }}
+      onPointerOver={() => (document.body.style.cursor = "pointer")}
+      onPointerOut={() => (document.body.style.cursor = "")}
+    >
+      <spriteMaterial map={texture} sizeAttenuation={false} depthTest={false} depthWrite={false} transparent toneMapped={false} />
+    </sprite>
   );
 }
 
@@ -161,6 +330,7 @@ interface PartMeshProps {
 function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet, palette }: PartMeshProps) {
   const lit = selected || picked;
   const rotating = useStore((st) => st.moveMode === "rotate");
+  const fastening = useStore((st) => st.moveMode === "fasten");
   const endHint = useStore((st) => (selected ? st.endHint : null));
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as { enabled: boolean } | null;
@@ -207,7 +377,8 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
     // Holding ⌘ (Ctrl elsewhere) drags a copy out of any part, selected or not. With several
     // parts selected, Alt (Option) does too, and lifts the copy: a second tier in one drag.
     const copy = (isMac ? e.metaKey : e.ctrlKey) || (e.altKey && group.length > 1);
-    if ((!lit && !copy) || e.button !== 0) return;
+    // In fasten mode a part stays put: a drag over it turns the view.
+    if ((!lit && !copy) || e.button !== 0 || store.moveMode === "fasten") return;
     // A handle under the pointer takes the drag, even when the part's own surface is in front of it.
     if (e.intersections.some((hit) => hit.object.userData.handle)) return;
     e.stopPropagation();
@@ -293,6 +464,8 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
         geometry={geometry}
         onClick={(e) => {
           if (e.delta > 5) return;
+          // A fastener spot under the pointer takes the tap, even when this part's surface is in front of it.
+          if (e.intersections.some((hit) => hit.object.userData.handle)) return;
           e.stopPropagation();
           const store = useStore.getState();
           // Shift-click (or ⌘/Ctrl-click) adds a part to the selection, or takes it out again.
@@ -321,7 +494,7 @@ function PartMesh({ part, color, selected, picked, overlapping, showDims, sheet,
       </lineSegments>
       {selected && endHint && <EndMarker part={part} end={endHint} palette={palette} />}
       {selected && rotating && ([0, 1, 2] as const).map((axis) => <RotateRing key={axis} part={part} axis={axis} palette={palette} />)}
-      {selected && !rotating && !endHint && (
+      {selected && !rotating && !fastening && !endHint && (
         <>
           <StretchHandle part={part} axis={0} sign={-1} palette={palette} />
           <StretchHandle part={part} axis={0} sign={1} palette={palette} />

@@ -92,6 +92,15 @@ export const SV_VIEWS: Record<string, string> = {
 
   // Ways to fix a joint, and what the number field counts
   "Screws, straight through": "Skruv, rakt igenom",
+  "Nails, straight through": "Spik, rakt igenom",
+  "nails": "spikar",
+  "Wire nail {size}": "Trådspik {size}",
+  "Drive {qty} × {nail} through {through} into {into}.": "Spika {qty} × {nail} genom {through} in i {into}.",
+  "Drive {qty} × {nail} through {through} into the edge of {into}.": "Spika {qty} × {nail} genom {through} in i kanten på {into}.",
+  "Drive {qty} × {nail} through {through} into the end of {into}.": "Spika {qty} × {nail} genom {through} in i änden på {into}.",
+  "Put them where the drawing shows.": "Sätt dem där ritningen visar.",
+  "Put it where the drawing shows.": "Sätt den där ritningen visar.",
+  "Counted from the ones placed in the drawing": "Räknas från dem som är utsatta i ritningen",
   "Screws at an angle": "Skruv, snett",
   "Angle bracket": "Vinkelbeslag",
   "Joist hanger (balksko)": "Balksko",

@@ -85,13 +85,18 @@ export interface ProductLink {
 }
 
 /** How two touching parts are held together. */
-export type FastenerId = "screws" | "angled" | "bracket" | "hanger" | "dowels" | "glue" | "none";
+export type FastenerId = "screws" | "nails" | "angled" | "bracket" | "hanger" | "dowels" | "glue" | "none";
 
 /** The user's choice for one joint; anything left out falls back to Woody's suggestion. */
 export interface JointChoice {
   fastener: FastenerId;
   /** How many screws, brackets, hangers or dowels; unset means the suggested number. */
   qty?: number;
+  /**
+   * Screws and nails only: the slots of the joint (see `Joint.spots`) the user put one in.
+   * When set, it is also how many there are.
+   */
+  spots?: number[];
 }
 
 /** A to-do the user added to the assembly plan, e.g. "Sand and oil". */

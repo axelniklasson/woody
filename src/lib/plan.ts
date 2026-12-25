@@ -17,6 +17,7 @@ export interface HardwareNeed {
 
 export const FASTENER_LABEL: Record<FastenerId, string> = {
   screws: tk("Screws, straight through"),
+  nails: tk("Nails, straight through"),
   angled: tk("Screws at an angle"),
   bracket: tk("Angle bracket"),
   hanger: tk("Joist hanger (balksko)"),
@@ -28,6 +29,7 @@ export const FASTENER_LABEL: Record<FastenerId, string> = {
 /** What the quantity field counts for each fastener; null when there is nothing to count. */
 export const FASTENER_UNIT: Record<FastenerId, string | null> = {
   screws: tk("screws"),
+  nails: tk("nails"),
   angled: tk("screws"),
   bracket: tk("brackets"),
   hanger: tk("hangers"),
@@ -62,6 +64,29 @@ function straightLength(joint: Joint): number {
   return screwLength(through + Math.min(50, Math.max(25, through)), through + joint.intoDepth - 5);
 }
 
+/** Wire nails as the shops stock them: length and gauge. */
+const NAILS: [length: number, gauge: number][] = [
+  [25, 1.4],
+  [35, 1.7],
+  [50, 2],
+  [60, 2.3],
+  [75, 2.8],
+  [100, 3.4],
+  [125, 4],
+  [150, 5.1],
+];
+/** A nail is about this many times as long as the wood it goes through is thick. */
+const NAIL_REACH = 2.5;
+/** Wood thicker than this is past what the longest nail holds. */
+const THICKEST_NAILED = NAILS[NAILS.length - 1][0] / NAIL_REACH;
+
+/** A nail driven square through the joint, stopping short of the far side. */
+function nail(joint: Joint): Omit<HardwareNeed, "qty"> {
+  const fits = NAILS.filter(([length]) => length <= joint.throughDepth + joint.intoDepth - 5);
+  const [length, gauge] = fits.find(([l]) => l >= joint.throughDepth * NAIL_REACH) ?? fits[fits.length - 1] ?? NAILS[0];
+  return { key: `nail:${gauge}x${length}`, name: t("Wire nail {size}", { size: size(length, gauge) }), search: `trådspik ${length}x${swedish(gauge)}` };
+}
+
 /** The short screws that fill the holes of a bracket or hanger; they must not come out the far side. */
 function anchor(thinnest: number): Omit<HardwareNeed, "qty"> {
   if (thinnest >= 40) return { key: "anchor:5x40", name: t("Anchor screw {size}", { size: size(5, 40) }), search: "ankarskruv 5x40" };
@@ -74,8 +99,22 @@ const glue = (): HardwareNeed => ({ key: "glue", name: t("Wood glue"), search: "
 const thin = (part: Part) => Math.min(part.thickness, part.width);
 const wide = (part: Part) => Math.max(part.thickness, part.width);
 
+/** Screws and nails go in at chosen spots of the joint; the other fasteners are only counted. */
+export type Placeable = "screws" | "nails";
+
+export const isPlaceable = (fastener: FastenerId): fastener is Placeable => fastener === "screws" || fastener === "nails";
+
+/** The slots of the joint that hold a fastener: the ones the user picked that the joint still has room for. */
+export function placedSpots(joint: Joint, saved: JointChoice | undefined): number[] {
+  if (!saved || !isPlaceable(saved.fastener) || !fastenerOptions(joint).includes(saved.fastener)) return [];
+  return (saved.spots ?? []).filter((slot) => joint.spots[slot]);
+}
+
 export function fastenerOptions(joint: Joint): FastenerId[] {
-  const straight: FastenerId[] = joint.throughDepth + 25 <= LONGEST_SCREW ? ["screws"] : [];
+  const straight: FastenerId[] = [
+    ...(joint.throughDepth + 25 <= LONGEST_SCREW ? (["screws"] as const) : []),
+    ...(joint.throughDepth <= THICKEST_NAILED ? (["nails"] as const) : []),
+  ];
   if (joint.kind === "butt") return [...straight, "angled", "bracket", "hanger", "dowels", "glue", "none"];
   if (joint.kind === "face") return [...straight, "angled", "dowels", "glue", "none"];
   return ["glue", "dowels", "angled", "bracket", "none"];
@@ -91,6 +130,7 @@ export function suggestedQty(joint: Joint, fastener: FastenerId): number {
   const long = joint.long;
   switch (fastener) {
     case "screws":
+    case "nails":
       if (joint.kind === "butt") return Math.min(5, 2 + Math.floor(long / 120));
       return long < 120 ? 2 : Math.max(2, Math.round(long / 250) + 1);
     case "angled":
@@ -138,6 +178,19 @@ function fixing(
           : isPanel(a)
             ? t("Drive {qty} × {screw} through {through} into the edge of {into}. Pre-drill {through} so it does not split.", words)
             : t("Drive {qty} × {screw} through {through} into the end of {into}. Pre-drill {through} so it does not split.", words);
+      return { hardware: [{ ...item, qty }], text };
+    }
+    case "nails": {
+      const item = nail(joint);
+      const through = joint.through === a.id ? A : B;
+      const into = joint.through === a.id ? B : A;
+      const words = { qty, nail: item.name.toLowerCase(), through, into };
+      const text =
+        joint.kind !== "butt"
+          ? t("Drive {qty} × {nail} through {through} into {into}.", words)
+          : isPanel(a)
+            ? t("Drive {qty} × {nail} through {through} into the edge of {into}.", words)
+            : t("Drive {qty} × {nail} through {through} into the end of {into}.", words);
       return { hardware: [{ ...item, qty }], text };
     }
     case "angled": {
@@ -201,6 +254,8 @@ export interface PlanJoint {
   suggestedQty: number;
   /** True when the user picked the fastener or the number. */
   custom: boolean;
+  /** The slots the user put a screw or nail in, in the drawing; then `qty` is how many there are. */
+  placed: number[];
   hardware: HardwareNeed[];
   text: string;
 }
@@ -223,16 +278,20 @@ export interface Plan {
   hardware: HardwareNeed[];
 }
 
-function resolve(joint: Joint, saved: JointChoice | undefined): { fastener: FastenerId; qty: number; suggested: number; custom: boolean } {
+function resolve(
+  joint: Joint,
+  saved: JointChoice | undefined,
+): { fastener: FastenerId; qty: number; suggested: number; custom: boolean; placed: number[] } {
   const options = fastenerOptions(joint);
   const picked = saved && options.includes(saved.fastener) ? saved.fastener : null;
   const fastener = picked ?? suggestedFastener(joint);
   const suggested = suggestedQty(joint, fastener);
   const ownQty = picked && typeof saved?.qty === "number" && saved.qty >= 1 && suggested > 0 ? Math.round(saved.qty) : null;
-  return { fastener, qty: ownQty ?? suggested, suggested, custom: picked !== null };
+  const placed = placedSpots(joint, saved);
+  return { fastener, qty: placed.length || (ownQty ?? suggested), suggested, custom: picked !== null, placed };
 }
 
-const HARDWARE_ORDER = ["screw", "anchor", "bracket", "hanger", "dowel", "glue"];
+const HARDWARE_ORDER = ["screw", "nail", "anchor", "bracket", "hanger", "dowel", "glue"];
 
 function sumHardware(needs: HardwareNeed[]): HardwareNeed[] {
   const byKey = new Map<string, HardwareNeed>();
@@ -302,8 +361,10 @@ export function buildPlan(project: Project, labels: Map<string, string>): Plan {
           qty: choice.qty,
           suggestedQty: choice.suggested,
           custom: choice.custom,
+          placed: choice.placed,
           hardware: made.hardware,
-          text: made.text,
+          // Says where they go when the user chose the spots, so the count does not read as a guess.
+          text: choice.placed.length === 0 ? made.text : `${made.text} ${choice.placed.length === 1 ? t("Put it where the drawing shows.") : t("Put them where the drawing shows.")}`,
         };
       });
     steps.push({ key: `part:${part.id}`, number: steps.length + 1, part, joints: stepJoints, placed: [...placed], loose: false });

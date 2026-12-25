@@ -1984,6 +1984,16 @@ kbd {
     display: none;
   }
 
+  /* Leaves the corner to the axis gizmo: the screw-or-nail picker drops to a row of its own. */
+  .viewport-tools {
+    flex-wrap: wrap;
+    max-width: calc(100% - 84px);
+  }
+
+  .viewport-tools .fasten-with {
+    order: 1;
+  }
+
   .checks {
     grid-template-columns: repeat(var(--narrow, 2), auto);
   }
@@ -1995,6 +2005,10 @@ kbd {
 
   .viewport-hint {
     font-size: 12px;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
   }
 
   .cutlist {

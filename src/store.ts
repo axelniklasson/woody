@@ -10,7 +10,8 @@ import { buildTable } from "./lib/templates";
 
 export type View = "design" | "cutlist" | "plan" | "shopping";
 /** What dragging does in the 3D view: slide along the floor, lift, or (with the rings) rotate. */
-export type MoveMode = "floor" | "height" | "rotate";
+/** What dragging or tapping in the 3D view does; "fasten" puts screws and nails where parts meet. */
+export type MoveMode = "floor" | "height" | "rotate" | "fasten";
 export type Tab = "parts" | "edit" | "stock";
 export type Dialog = "projects" | "templates" | "shortcuts" | "commands" | "share" | null;
 
@@ -28,6 +29,8 @@ export interface State {
   tab: Tab;
   dialog: Dialog;
   moveMode: MoveMode;
+  /** What the fasten mode puts in. */
+  fastenWith: "screws" | "nails";
   showDims: boolean;
   /** Stock the next "Add part" uses; empty means the first in the list. */
   addStockId: string;
@@ -54,6 +57,9 @@ export interface State {
   setTab(tab: Tab): void;
   openDialog(dialog: Dialog): void;
   setMoveMode(mode: MoveMode): void;
+  setFastenWith(kind: "screws" | "nails"): void;
+  /** Puts a screw or nail (whichever `fastenWith` is) in a slot of a joint, or takes out the one that is there. */
+  toggleFastener(jointKey: string, slot: number): void;
   toggleDims(): void;
   setAddStockId(id: string): void;
   select(id: string | null): void;
@@ -220,6 +226,7 @@ export const useStore = create<State>()(
         tab: "parts",
         dialog: null,
         moveMode: "floor",
+        fastenWith: "screws",
         showDims: true,
         addStockId: "",
         toast: null,
@@ -238,6 +245,20 @@ export const useStore = create<State>()(
         setTab: (tab) => set({ tab }),
         openDialog: (dialog) => set({ dialog }),
         setMoveMode: (moveMode) => set({ moveMode }),
+        setFastenWith: (fastenWith) => set({ fastenWith }),
+        toggleFastener: (key, slot) => {
+          const kind = get().fastenWith;
+          mutate((p) => {
+            const { [key]: old, ...rest } = p.joints;
+            const had = old && (old.fastener === "screws" || old.fastener === "nails") ? (old.spots ?? []) : [];
+            const spots = had.includes(slot) ? had.filter((s) => s !== slot) : [...had, slot].sort();
+            // Taking out the last one hands the joint back to Woody's suggestion.
+            if (spots.length === 0) return { ...p, joints: rest };
+            // Adding one makes the whole joint screws, or nails: it is one or the other.
+            const fastener = had.includes(slot) && old ? old.fastener : kind;
+            return { ...p, joints: { ...rest, [key]: { fastener, spots } } };
+          });
+        },
         toggleDims: () => set({ showDims: !get().showDims }),
         setAddStockId: (addStockId) => set({ addStockId }),
         // Picking a part brings up its editor, which on a phone is its own tab.

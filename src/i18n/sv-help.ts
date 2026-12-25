@@ -87,6 +87,7 @@ export const SV_HELP: Record<string, string> = {
   "Drag mode: slide along the floor": "Dragläge: skjut längs golvet",
   "Drag mode: lift up and down": "Dragläge: lyft upp och ner",
   "Drag mode: rotate": "Dragläge: vrid",
+  "Fasten mode: place screws and nails": "Fästläge: sätt skruv och spik",
   "Edit stock sizes and kerf": "Ändra virkesdimensioner och sågsnitt",
   "Projects…": "Projekt…",
   "New project": "Nytt projekt",

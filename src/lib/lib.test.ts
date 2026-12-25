@@ -403,6 +403,48 @@ describe("assembly plan", () => {
     expect(lineTotal(screws, { url: "", price: 2 })).toBe(52);
   });
 
+  it("offers the middle and the corners of a joint as places for a screw or nail", () => {
+    const project = bench();
+    const top = project.parts.find((p) => p.stockId === "s-ply18")!;
+    // The top lies on a long rail: a strip 1350 × 45, so two rows of two and one in the middle.
+    const onRail = findJoints(project.parts).find((j) => j.kind === "face" && j.long === 1350)!;
+    expect(onRail.through).toBe(top.id);
+    expect(onRail.drive).toEqual([0, -1, 0]);
+    expect(onRail.spots).toHaveLength(5);
+    const [middle, ...corners] = onRail.spots.map((spot) => spot!);
+    // Heads sit on the top's upper side, set in from the ends and edges of the strip.
+    for (const spot of [middle, ...corners]) expect(spot[1]).toBe(900);
+    expect(middle[0]).toBeCloseTo(0, 0);
+    expect(corners.map((spot) => Math.round(Math.abs(spot[0]))).sort()).toEqual([664, 664, 664, 664]);
+    expect(new Set(corners.map((spot) => Math.round(spot[2]))).size).toBe(2);
+  });
+
+  it("keeps to one row of spots where the contact is a narrow strip", () => {
+    // The 18 mm edge of a panel standing on a board: no room for two rows.
+    const panel = makePart(byId("s-ply18"), { length: 400, width: 300, rotation: [90, 0, 0], position: [0, 45 + 150, 0] });
+    const base = board({ length: 400, position: [0, 22.5, 0] });
+    const [joint] = findJoints([base, panel]);
+    expect(joint.short).toBe(18);
+    expect(joint.spots.map((spot) => spot && Math.round(spot[0]))).toEqual([0, -190, 190, null, null]);
+    expect(new Set(joint.spots.filter(Boolean).map((spot) => spot![2])).size).toBe(1);
+  });
+
+  it("counts the screws and nails placed on a joint, and sizes nails to the wood", () => {
+    const project = bench();
+    const onRail = findJoints(project.parts).find((j) => j.kind === "face" && j.long === 1350)!;
+    // Six screws were suggested for this joint; three placed ones take their place.
+    project.joints = { [onRail.key]: { fastener: "screws", spots: [0, 1, 3] } };
+    expect(hardware(project)["screw:4x45"]).toBe(23);
+    project.joints = { [onRail.key]: { fastener: "nails", spots: [0, 1, 3] } };
+    expect(hardware(project)).toMatchObject({ "screw:4x45": 20, "nail:2x50": 3 });
+    const made = planOf(project).steps.flatMap((step) => step.joints).find((j) => j.joint.key === onRail.key)!;
+    expect(made.text).toBe("Drive 3 × wire nail 50 × 2 through D Top into A Apron, long. Put them where the drawing shows.");
+    // A leg 95 deep is more than a nail holds, so nails placed there count for nothing.
+    const deep = findJoints(project.parts).find((j) => j.throughDepth === 95)!;
+    project.joints = { [deep.key]: { fastener: "nails", spots: [0] } };
+    expect(hardware(project)).toEqual({ "screw:4x45": 26, "screw:5x70": 16, "screw:5x90": 16 });
+  });
+
   it("keeps joint choices through a share link, minus anything stale", () => {
     const project = bench();
     const joint = findJoints(project.parts)[0];
@@ -413,6 +455,11 @@ describe("assembly plan", () => {
     raw.products = { "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } }, "hw:<script>": { byggmax: { url: "", price: 1 } } };
     const back = sanitizeProject(raw)!;
     expect(back.joints).toEqual({ [joint.key]: { fastener: "bracket", qty: 2 } });
+    // Placed spots survive on screws and nails only, tidied up.
+    raw.joints = { [joint.key]: { fastener: "nails", spots: [3, 0, 3, 9, "1"] } };
+    expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "nails", spots: [0, 3] } });
+    raw.joints = { [joint.key]: { fastener: "glue", spots: [0] } };
+    expect(sanitizeProject(raw)!.joints).toEqual({ [joint.key]: { fastener: "glue" } });
     expect(back.planDone).toEqual({ [`part:${joint.a}`]: true, "prep:hardware": true });
     expect(back.planNotes.map((n) => [n.text, n.done])).toEqual([["Oil", false]]);
     expect(back.products).toEqual({ "hw:screw:5x90": { byggmax: { url: "", price: 89, pack: 100 } } });
